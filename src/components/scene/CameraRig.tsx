@@ -41,14 +41,6 @@ const CAMERA_PRESETS: Record<CameraPreset, { pos: Vec3; target: Vec3 }> = {
   },
 };
 
-const CLOSEUP_PRESETS = new Set<CameraPreset>([
-  'shelf',
-  'clock',
-  'poster',
-  'poster_htb',
-  'poster_shinkai',
-]);
-
 function getResponsivePreset(
   presetName: CameraPreset,
   isPortrait: boolean
@@ -149,46 +141,33 @@ export function CameraRig() {
       camera.position.z - controls.target.z
     );
 
-    if (CLOSEUP_PRESETS.has(store.cameraPreset)) {
-      const preset = getResponsivePreset(store.cameraPreset, isPortrait);
-      const movedDist = Math.hypot(
-        camera.position.x - preset.pos[0],
-        camera.position.y - preset.pos[1],
-        camera.position.z - preset.pos[2]
-      );
-      if (movedDist > 0.35) {
+    // Let user freely zoom, rotate, and pan anywhere!
+    // Only when they zoom far out to see the whole room, smoothly recenter the room.
+    const zoomOutThreshold = isPortrait ? 6.2 : 4.8;
+    if (distFromTarget > zoomOutThreshold) {
+      if (store.cameraPreset !== 'overview') {
         store.setCameraPreset('overview');
-        store.setStatusMessage('Đã quay lại góc nhìn toàn phòng.');
+        return;
       }
-      return;
-    }
 
-    // If zoomed out from turntable/sofa, smoothly return to centered overview
-    const zoomOutThreshold = isPortrait ? 5.2 : 3.8;
-    if (store.cameraPreset !== 'overview' && distFromTarget > zoomOutThreshold) {
-      store.setCameraPreset('overview');
-      store.setStatusMessage('Đã quay lại góc nhìn toàn phòng.');
-      return;
-    }
-
-    // When zoomed out in overview, always recenter the room in the middle of the screen
-    const targetOffset = Math.hypot(
-      controls.target.x - cx,
-      controls.target.y - cy,
-      controls.target.z - cz
-    );
-    if (distFromTarget > (isPortrait ? 5.5 : 4.2) && targetOffset > 0.1) {
-      gsap.killTweensOf(controls.target);
-      gsap.to(controls.target, {
-        x: cx,
-        y: cy,
-        z: cz,
-        duration: 0.65,
-        ease: 'power2.out',
-        onUpdate: () => {
-          controls.update();
-        },
-      });
+      const targetOffset = Math.hypot(
+        controls.target.x - cx,
+        controls.target.y - cy,
+        controls.target.z - cz
+      );
+      if (targetOffset > 0.15) {
+        gsap.killTweensOf(controls.target);
+        gsap.to(controls.target, {
+          x: cx,
+          y: cy,
+          z: cz,
+          duration: 0.65,
+          ease: 'power2.out',
+          onUpdate: () => {
+            controls.update();
+          },
+        });
+      }
     }
   };
 
@@ -200,10 +179,14 @@ export function CameraRig() {
       dampingFactor={0.07}
       enableRotate
       enableZoom
+      zoomToCursor
       enablePan
-      minDistance={0.75}
-      maxDistance={isPortrait ? 16 : 12}
-      minPolarAngle={0.15}
+      screenSpacePanning
+      panSpeed={0.9}
+      zoomSpeed={1.1}
+      minDistance={0.4}
+      maxDistance={isPortrait ? 18 : 14}
+      minPolarAngle={0.1}
       maxPolarAngle={Math.PI / 2 - 0.02}
       onStart={stopCameraTweens}
       onEnd={handleControlsEnd}

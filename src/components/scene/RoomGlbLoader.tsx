@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useFrame, type ThreeEvent } from '@react-three/fiber';
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { useGLTF, useTexture } from '@react-three/drei';
 import * as THREE from 'three';
 import gsap from 'gsap';
 import { ROOM_MESH_NAMES, ROOM_MODEL_URL } from '../../constants/meshNames';
 import { useRoomStore } from '../../store/useRoomStore';
 import { getTrackById, VINYL_TRACKS } from '../../data/vinylTracks';
-import { createTvCanvasTexture } from '../../utils/tvTexture';
+import {
+  createTvScreenController,
+  type TvScreenController,
+} from '../../utils/tvTexture';
 import { isPointOnLoungeChair, LOUNGE_CHAIR_3D } from '../../utils/roomCollision';
 import { SpeakerMusicNotes, type SpeakerEmitter } from './SpeakerMusicNotes';
 
@@ -71,6 +74,7 @@ const SHELF_SLEEVE_POSTERS = [
  * interactive behaviors to meshes named according to docs/BLENDER_EXPORT_GUIDE.md.
  */
 export function RoomGlbLoader() {
+  const { gl } = useThree();
   const { scene } = useGLTF(ROOM_MODEL_URL, true);
   const posterTexture = useTexture('/assets/VTCB_Poster.avif');
   const htbPosterTexture = useTexture('/assets/htb_poster.webp');
@@ -78,13 +82,18 @@ export function RoomGlbLoader() {
   const shelfTextures = useTexture(SHELF_SLEEVE_POSTERS.map((p) => p.url));
 
   useEffect(() => {
+    const maxAniso = Math.min(gl.capabilities.getMaxAnisotropy(), 8);
     [posterTexture, htbPosterTexture, shinkaiPosterTexture, ...shelfTextures].forEach(
       (tex) => {
         tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = maxAniso;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.generateMipmaps = true;
         tex.needsUpdate = true;
       }
     );
-  }, [posterTexture, htbPosterTexture, shinkaiPosterTexture, shelfTextures]);
+  }, [gl, posterTexture, htbPosterTexture, shinkaiPosterTexture, shelfTextures]);
 
   const turntablePhase = useRoomStore((s) => s.turntablePhase);
   const mountedTrackId = useRoomStore((s) => s.mountedTrackId);
@@ -99,6 +108,7 @@ export function RoomGlbLoader() {
   const platterRef = useRef<THREE.Object3D | null>(null);
   const tonearmRef = useRef<THREE.Object3D | null>(null);
   const tvMeshRef = useRef<THREE.Mesh | null>(null);
+  const tvControllerRef = useRef<TvScreenController | null>(null);
   const lampShadeRef = useRef<THREE.Object3D | null>(null);
   const stringLightsRef = useRef<THREE.Object3D | null>(null);
   const speakerLRef = useRef<THREE.Object3D | null>(null);
@@ -163,10 +173,10 @@ export function RoomGlbLoader() {
       const localCtr = box.getCenter(new THREE.Vector3());
       scene.worldToLocal(localCtr);
       speakerLCenterRef.current.copy(localCtr);
-      // Emit straight out of Speaker_L's front woofer (+Z) and rise vertically right above the speaker
+      // Exact front woofer cone center of Speaker_L (measured from Material.083)
       emitters.push({
-        origin: [localCtr.x - 0.02, localCtr.y - 0.06, localCtr.z + 0.24],
-        dirXZ: [-0.08, 0.99],
+        origin: [1.43, 1.62, -2.02],
+        dirXZ: [-0.35, 0.2],
       });
     }
     if (spR) {
@@ -176,10 +186,10 @@ export function RoomGlbLoader() {
       const localCtr = box.getCenter(new THREE.Vector3());
       scene.worldToLocal(localCtr);
       speakerRCenterRef.current.copy(localCtr);
-      // Emit right from Speaker_R's front woofer cone, floating gently forward & up
+      // Exact front woofer cone center of Speaker_R (measured from Material.083)
       emitters.push({
-        origin: [localCtr.x - 0.14, localCtr.y - 0.04, localCtr.z],
-        dirXZ: [-0.92, -0.35],
+        origin: [1.44, 1.62, 0.99],
+        dirXZ: [-0.45, -0.2],
       });
     }
     setSpeakerEmitters(emitters);
@@ -213,19 +223,25 @@ export function RoomGlbLoader() {
     return () => setGlbLoaded(false);
   }, [scene, setGlbLoaded]);
 
-  // Update TV screen texture whenever track or playing state changes
+  // Update TV screen controller whenever track or playing state changes
   useEffect(() => {
     if (!tvMeshRef.current) return;
-    const texture = createTvCanvasTexture(mountedTrack, turntablePhase === 'playing');
+    const controller = createTvScreenController(
+      mountedTrack,
+      turntablePhase === 'playing'
+    );
     // glTF UVs use flipY = false
-    texture.flipY = false;
-    const mat = new THREE.MeshBasicMaterial({ map: texture });
+    controller.texture.flipY = false;
+    controller.texture.anisotropy = Math.min(gl.capabilities.getMaxAnisotropy(), 8);
+    const mat = new THREE.MeshBasicMaterial({ map: controller.texture });
     tvMeshRef.current.material = mat;
+    tvControllerRef.current = controller;
     return () => {
-      texture.dispose();
+      tvControllerRef.current = null;
+      controller.dispose();
       mat.dispose();
     };
-  }, [mountedTrack, turntablePhase]);
+  }, [gl, mountedTrack, turntablePhase]);
 
   // Warm translucent glow shining through the floor lamp shade when ON
   useEffect(() => {
@@ -312,8 +328,11 @@ export function RoomGlbLoader() {
       platterRef.current.rotation.y -= delta * 1.8;
     }
 
-    // Gentle horizontal bass pulse on both speakers (Y locked at 1 so top lamps & stools never clip!)
+    // Animate TV marquee text & equalizer bars (internally throttled to ~24 FPS)
     const t = state.clock.elapsedTime;
+    tvControllerRef.current?.update(t);
+
+    // Gentle horizontal bass pulse on both speakers (Y locked at 1 so top lamps & stools never clip!)
     const isPlayingNow = turntablePhase === 'playing';
     const lerpAmt = Math.min(delta * 14, 1);
 
@@ -541,7 +560,10 @@ export function RoomGlbLoader() {
           <planeGeometry args={[0.454, 0.454]} />
           <meshStandardMaterial
             map={shelfTextures[idx]}
-            roughness={0.75}
+            emissiveMap={shelfTextures[idx]}
+            emissive="#fff8ee"
+            emissiveIntensity={0.34}
+            roughness={0.82}
             metalness={0}
           />
         </mesh>
@@ -572,7 +594,14 @@ export function RoomGlbLoader() {
         }}
       >
         <planeGeometry args={[0.602, 0.818]} />
-        <meshStandardMaterial map={htbPosterTexture} roughness={0.75} metalness={0} />
+        <meshStandardMaterial
+          map={htbPosterTexture}
+          emissiveMap={htbPosterTexture}
+          emissive="#fff8ee"
+          emissiveIntensity={0.32}
+          roughness={0.82}
+          metalness={0}
+        />
       </mesh>
 
       {/* Vertical Poster 2: shinkai_poster.avif (click to zoom) */}
@@ -600,36 +629,68 @@ export function RoomGlbLoader() {
         }}
       >
         <planeGeometry args={[0.645, 0.878]} />
-        <meshStandardMaterial map={shinkaiPosterTexture} roughness={0.75} metalness={0} />
+        <meshStandardMaterial
+          map={shinkaiPosterTexture}
+          emissiveMap={shinkaiPosterTexture}
+          emissive="#fff8ee"
+          emissiveIntensity={0.34}
+          roughness={0.82}
+          metalness={0}
+        />
       </mesh>
 
-      {/* Wall Poster mounted cleanly inside the framed canvas (click to zoom) */}
-      <mesh
-        position={[1.974, 3.778, -0.523]}
-        rotation={[0, -Math.PI / 2, 0]}
-        name="Wall_Poster_VTCB"
-        onClick={(e) => {
-          e.stopPropagation();
-          const store = useRoomStore.getState();
-          if (store.cameraPreset === 'poster') {
-            store.setCameraPreset('overview');
-            store.setStatusMessage('Đã quay lại góc nhìn toàn phòng.');
-          } else {
-            store.setCameraPreset('poster');
-            store.setStatusMessage('Đang xem tranh treo tường.');
-          }
-        }}
-        onPointerOver={(e) => {
-          e.stopPropagation();
-          document.body.style.cursor = 'pointer';
-        }}
-        onPointerOut={() => {
-          document.body.style.cursor = 'auto';
-        }}
-      >
-        <planeGeometry args={[1.565, 0.963]} />
-        <meshStandardMaterial map={posterTexture} roughness={0.65} />
-      </mesh>
+      {/* Wall Poster mounted cleanly inside the framed canvas (click to zoom) + warm inner LED border */}
+      <group position={[1.974, 3.778, -0.523]} rotation={[0, -Math.PI / 2, 0]}>
+        <mesh
+          name="Wall_Poster_VTCB"
+          onClick={(e) => {
+            e.stopPropagation();
+            const store = useRoomStore.getState();
+            if (store.cameraPreset === 'poster') {
+              store.setCameraPreset('overview');
+              store.setStatusMessage('Đã quay lại góc nhìn toàn phòng.');
+            } else {
+              store.setCameraPreset('poster');
+              store.setStatusMessage('Đang xem tranh treo tường.');
+            }
+          }}
+          onPointerOver={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = 'pointer';
+          }}
+          onPointerOut={() => {
+            document.body.style.cursor = 'auto';
+          }}
+        >
+          <planeGeometry args={[1.565, 0.963]} />
+          <meshStandardMaterial
+            map={posterTexture}
+            emissiveMap={posterTexture}
+            emissive="#fff6e6"
+            emissiveIntensity={wallLightOn ? 0.58 : 0.28}
+            roughness={0.9}
+            metalness={0}
+          />
+        </mesh>
+
+        {/* Sleek warm gallery LED strip tucked along the 4 inner edges of the frame */}
+        {[
+          { pos: [0, 0.481, 0.008] as [number, number, number], size: [1.568, 0.01, 0.008] as [number, number, number] },
+          { pos: [0, -0.481, 0.008] as [number, number, number], size: [1.568, 0.01, 0.008] as [number, number, number] },
+          { pos: [-0.782, 0, 0.008] as [number, number, number], size: [0.01, 0.966, 0.008] as [number, number, number] },
+          { pos: [0.782, 0, 0.008] as [number, number, number], size: [0.01, 0.966, 0.008] as [number, number, number] },
+        ].map((bar, i) => (
+          <mesh key={i} position={bar.pos}>
+            <boxGeometry args={bar.size} />
+            <meshStandardMaterial
+              color="#ffe4b5"
+              emissive="#ffc470"
+              emissiveIntensity={wallLightOn ? 2.2 : 0.05}
+              roughness={0.3}
+            />
+          </mesh>
+        ))}
+      </group>
 
       {/* Symmetric Wall Sconce Lamps (right above clock & mirrored left of poster) */}
       {[0.859, -1.905].map((zPos, idx) => (
