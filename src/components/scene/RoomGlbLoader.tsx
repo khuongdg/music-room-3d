@@ -10,6 +10,10 @@ import {
   createTvScreenController,
   type TvScreenController,
 } from '../../utils/tvTexture';
+import {
+  createWoodFloorTexture,
+  createWoodShelfTexture,
+} from '../../utils/woodTexture';
 import { isPointOnLoungeChair, LOUNGE_CHAIR_3D } from '../../utils/roomCollision';
 import { SpeakerMusicNotes, type SpeakerEmitter } from './SpeakerMusicNotes';
 
@@ -147,6 +151,49 @@ export function RoomGlbLoader() {
   useEffect(() => {
     setGlbLoaded(true);
 
+    // Apply cozy material upgrades: muted terracotta-orange curtains, wood-grain floor & bookshelves
+    const maxAniso = Math.min(gl.capabilities.getMaxAnisotropy(), 8);
+    const woodFloorTex = createWoodFloorTexture();
+    const woodShelfTex = createWoodShelfTexture();
+    woodFloorTex.anisotropy = maxAniso;
+    woodShelfTex.anisotropy = maxAniso;
+
+    scene.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      mats.forEach((m) => {
+        const std = m as THREE.MeshStandardMaterial;
+        if (!std || !('color' in std)) return;
+
+        // 1. Curtains -> warm muted terracotta orange (not overly bright)
+        if (std.name === 'Material.061') {
+          std.color.set('#cc7448');
+          std.roughness = 0.92;
+          std.metalness = 0;
+          std.needsUpdate = true;
+        }
+
+        // 2. Floor -> warm honey-oak wood grain planks
+        if (std.name === 'Material.018') {
+          std.map = woodFloorTex;
+          std.color.set('#ffffff');
+          std.roughness = 0.78;
+          std.metalness = 0.02;
+          std.needsUpdate = true;
+        }
+
+        // 3. Bookshelves (Material.041) & vinyl wall shelf (Material.112) -> warm walnut/oak wood grain
+        if (std.name === 'Material.041' || std.name === 'Material.112') {
+          std.map = woodShelfTex;
+          std.color.set('#ffffff');
+          std.roughness = 0.72;
+          std.metalness = 0.04;
+          std.needsUpdate = true;
+        }
+      });
+    });
+
     lidRef.current = scene.getObjectByName(ROOM_MESH_NAMES.TURNTABLE_LID) ?? null;
     platterRef.current = scene.getObjectByName(ROOM_MESH_NAMES.TURNTABLE_PLATTER) ?? null;
     tonearmRef.current = scene.getObjectByName(ROOM_MESH_NAMES.TURNTABLE_TONEARM) ?? null;
@@ -220,8 +267,12 @@ export function RoomGlbLoader() {
       ];
     }
 
-    return () => setGlbLoaded(false);
-  }, [scene, setGlbLoaded]);
+    return () => {
+      setGlbLoaded(false);
+      woodFloorTex.dispose();
+      woodShelfTex.dispose();
+    };
+  }, [gl, scene, setGlbLoaded]);
 
   // Update TV screen controller whenever track or playing state changes
   useEffect(() => {
