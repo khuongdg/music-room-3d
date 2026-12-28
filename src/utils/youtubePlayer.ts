@@ -1,0 +1,358 @@
+import type { VinylTrack } from '../types/room';
+
+const YT_KEY_STORAGE = 'vinyl_room_youtube_api_key';
+
+const VINYL_PALETTE = [
+  { albumColor: '#b55239', labelColor: '#f4a261', accentColor: '#e9c46a' },
+  { albumColor: '#3d5a80', labelColor: '#ee6c4d', accentColor: '#98c1d9' },
+  { albumColor: '#588157', labelColor: '#dda15e', accentColor: '#a3b18a' },
+  { albumColor: '#6d597a', labelColor: '#e56b6f', accentColor: '#eaac8b' },
+];
+
+export function getYouTubeApiKey(): string {
+  const envKey = (import.meta.env.VITE_YOUTUBE_API_KEY as string | undefined)?.trim();
+  if (envKey && envKey !== 'your_youtube_api_key_here') return envKey;
+  return (localStorage.getItem(YT_KEY_STORAGE) ?? '').trim();
+}
+
+export function setStoredYouTubeApiKey(key: string) {
+  const cleaned = key.trim();
+  if (cleaned) {
+    localStorage.setItem(YT_KEY_STORAGE, cleaned);
+  } else {
+    localStorage.removeItem(YT_KEY_STORAGE);
+  }
+}
+
+/**
+ * Extracts a 11-character YouTube video ID from any standard YouTube / YouTube Music URL.
+ */
+export function extractYouTubeVideoId(input: string): string | null {
+  const trimmed = input.trim();
+  const patterns = [
+    /(?:youtube\.com\/watch\?.*v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/shorts\/|music\.youtube\.com\/watch\?.*v=)([a-zA-Z0-9_-]{11})/,
+  ];
+  for (const regex of patterns) {
+    const match = trimmed.match(regex);
+    if (match?.[1]) return match[1];
+  }
+  return null;
+}
+
+function decodeHtmlEntities(text: string): string {
+  const textarea = document.createElement('textarea');
+  textarea.innerHTML = text;
+  return textarea.value;
+}
+
+/**
+ * Resolves a pasted YouTube URL into a VinylTrack using YouTube oEmbed (free, 0 API quota).
+ */
+export async function fetchYouTubeTrackByUrl(url: string): Promise<VinylTrack | null> {
+  const videoId = extractYouTubeVideoId(url);
+  if (!videoId) return null;
+
+  const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const palette = VINYL_PALETTE[0];
+  let title = 'YouTube Track';
+  let artist = 'YouTube Music';
+  let coverUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+  try {
+    const res = await fetch(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`
+    );
+    if (res.ok) {
+      const data = (await res.json()) as {
+        title?: string;
+        author_name?: string;
+        thumbnail_url?: string;
+      };
+      if (data.title) title = data.title;
+      if (data.author_name) artist = data.author_name;
+      if (data.thumbnail_url) coverUrl = data.thumbnail_url;
+    }
+  } catch {
+    // Fallback to default thumbnail & title if oEmbed fails
+  }
+
+  return {
+    id: `yt:${videoId}`,
+    slotMeshName: 'YouTube_Dynamic',
+    title,
+    artist,
+    albumColor: palette.albumColor,
+    labelColor: palette.labelColor,
+    accentColor: palette.accentColor,
+    coverUrl,
+    youtubeVideoId: videoId,
+    source: 'youtube',
+    bpm: 80,
+    synthChords: [[220, 261.63, 329.63, 392]],
+  };
+}
+
+interface YTSearchItem {
+  id?: { videoId?: string };
+  snippet?: {
+    title?: string;
+    channelTitle?: string;
+    thumbnails?: {
+      high?: { url?: string };
+      medium?: { url?: string };
+    };
+  };
+}
+
+const searchCache = new Map<string, VinylTrack[]>();
+
+/**
+ * Searches YouTube Music videos (videoCategoryId=10, embeddable only) with in-memory caching.
+ */
+export async function searchYouTubeMusic(query: string): Promise<VinylTrack[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+
+  const cacheKey = trimmed.toLowerCase();
+  const cached = searchCache.get(cacheKey);
+  if (cached) return cached;
+
+  const apiKey = getYouTubeApiKey();
+  if (!apiKey) {
+    throw new Error('Chưa cấu hình YouTube API Key.');
+  }
+
+  const params = new URLSearchParams({
+    part: 'snippet',
+    type: 'video',
+    videoCategoryId: '10', // Music category only
+    videoEmbeddable: 'true',
+    maxResults: '10',
+    q: trimmed,
+    key: apiKey,
+  });
+
+  const res = await fetch(
+    `https://www.googleapis.com/youtube/v3/search?${params.toString()}`
+  );
+
+  if (!res.ok) {
+    let reason = `Lỗi YouTube API (${res.status})`;
+    try {
+      const errJson = (await res.json()) as {
+        error?: { message?: string };
+      };
+      if (errJson.error?.message) reason = errJson.error.message;
+    } catch {
+      // ignore json parse error
+    }
+    throw new Error(reason);
+  }
+
+  const data = (await res.json()) as { items?: YTSearchItem[] };
+  const tracks: VinylTrack[] = [];
+
+  (data.items ?? []).forEach((item, idx) => {
+    const videoId = item.id?.videoId;
+    if (!videoId) return;
+    const palette = VINYL_PALETTE[idx % VINYL_PALETTE.length];
+    const title = decodeHtmlEntities(item.snippet?.title ?? 'Untitled');
+    const artist = decodeHtmlEntities(item.snippet?.channelTitle ?? 'YouTube');
+    const coverUrl =
+      item.snippet?.thumbnails?.high?.url ??
+      item.snippet?.thumbnails?.medium?.url ??
+      `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+    tracks.push({
+      id: `yt:${videoId}`,
+      slotMeshName: 'YouTube_Dynamic',
+      title,
+      artist,
+      albumColor: palette.albumColor,
+      labelColor: palette.labelColor,
+      accentColor: palette.accentColor,
+      coverUrl,
+      youtubeVideoId: videoId,
+      source: 'youtube',
+      bpm: 80,
+      synthChords: [[220, 261.63, 329.63, 392]],
+    });
+  });
+
+  searchCache.set(cacheKey, tracks);
+  return tracks;
+}
+
+/**
+ * Visible mini-player YouTube Embed <iframe> + postMessage controller.
+ * Keeping the iframe genuinely visible (240x135) avoids Chrome/YouTube
+ * visibility throttling & silent autoplay blocks, and lets the user see the MV.
+ */
+class YouTubeAudioController {
+  private wrapper: HTMLDivElement | null = null;
+  private iframe: HTMLIFrameElement | null = null;
+  private currentVideoId: string | null = null;
+  private pendingVolume = 70;
+  private pendingMuted = false;
+  private onEndedCallback: (() => void) | null = null;
+  private endedForVideoId: string | null = null;
+  private messageListenerBound = false;
+
+  public setOnEnded(cb: (() => void) | null) {
+    this.onEndedCallback = cb;
+  }
+
+  private bindMessageListener() {
+    if (this.messageListenerBound) return;
+    this.messageListenerBound = true;
+    window.addEventListener('message', (event) => {
+      if (
+        !event.origin.includes('youtube.com') &&
+        !event.origin.includes('youtube-nocookie.com')
+      ) {
+        return;
+      }
+      try {
+        const data =
+          typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+        const playerState =
+          data?.event === 'onStateChange'
+            ? data.info
+            : data?.event === 'infoDelivery'
+              ? data.info?.playerState
+              : null;
+
+        // YouTube playerState === 0 means ENDED
+        if (
+          playerState === 0 &&
+          this.currentVideoId &&
+          this.endedForVideoId !== this.currentVideoId
+        ) {
+          this.endedForVideoId = this.currentVideoId;
+          this.onEndedCallback?.();
+        }
+      } catch {
+        // ignore non-JSON messages
+      }
+    });
+  }
+
+  private applyResponsiveLayout() {
+    if (!this.wrapper || !this.iframe) return;
+    const isMobile = window.innerWidth < 640;
+    const w = isMobile ? 156 : 248;
+    const h = isMobile ? 88 : 140;
+    this.wrapper.style.right = isMobile ? '12px' : '24px';
+    this.wrapper.style.bottom = isMobile ? '84px' : '72px';
+    this.wrapper.style.width = `${w}px`;
+    this.iframe.width = String(w);
+    this.iframe.height = String(h);
+    this.iframe.style.width = `${w}px`;
+    this.iframe.style.height = `${h}px`;
+  }
+
+  private ensurePlayerDom(): HTMLIFrameElement {
+    if (this.iframe && this.wrapper && document.body.contains(this.wrapper)) {
+      this.applyResponsiveLayout();
+      this.wrapper.style.display = 'block';
+      return this.iframe;
+    }
+
+    const wrapper = document.createElement('div');
+    wrapper.id = 'vinyl-yt-mini-wrapper';
+    wrapper.style.position = 'fixed';
+    wrapper.style.borderRadius = '14px';
+    wrapper.style.overflow = 'hidden';
+    wrapper.style.border = '1px solid rgba(253, 230, 138, 0.2)';
+    wrapper.style.background = 'rgba(24, 19, 16, 0.94)';
+    wrapper.style.boxShadow = '0 12px 32px rgba(0, 0, 0, 0.55)';
+    wrapper.style.zIndex = '15';
+
+    const iframe = document.createElement('iframe');
+    iframe.id = 'vinyl-yt-hidden-iframe';
+    iframe.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+    iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+    iframe.style.display = 'block';
+    iframe.style.border = '0';
+
+    iframe.addEventListener('load', () => {
+      this.bindMessageListener();
+      window.setTimeout(() => {
+        // Subscribe to YouTube iframe state events (for auto-next on ended)
+        iframe.contentWindow?.postMessage(
+          JSON.stringify({ event: 'listening' }),
+          '*'
+        );
+        this.applyVolume();
+        this.postCommand('playVideo');
+      }, 400);
+    });
+
+    wrapper.appendChild(iframe);
+    document.body.appendChild(wrapper);
+    this.wrapper = wrapper;
+    this.iframe = iframe;
+    this.applyResponsiveLayout();
+    window.addEventListener('resize', () => this.applyResponsiveLayout());
+    return iframe;
+  }
+
+  private postCommand(func: string, args: unknown[] = []) {
+    const win = this.iframe?.contentWindow;
+    if (!win) return;
+    win.postMessage(
+      JSON.stringify({ event: 'command', func, args }),
+      '*'
+    );
+  }
+
+  private applyVolume() {
+    this.postCommand('setVolume', [this.pendingVolume]);
+    this.postCommand(this.pendingMuted ? 'mute' : 'unMute');
+  }
+
+  public async playVideo(videoId: string, volume: number, muted: boolean): Promise<void> {
+    this.currentVideoId = videoId;
+    this.endedForVideoId = null;
+    this.pendingVolume = Math.round(Math.max(0, Math.min(1, volume)) * 100);
+    this.pendingMuted = muted;
+
+    const iframe = this.ensurePlayerDom();
+    const params = new URLSearchParams({
+      autoplay: '1',
+      enablejsapi: '1',
+      controls: '1',
+      playsinline: '1',
+      rel: '0',
+    });
+    iframe.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
+  }
+
+  public resume() {
+    if (this.wrapper) this.wrapper.style.display = 'block';
+    this.applyVolume();
+    this.postCommand('playVideo');
+  }
+
+  public pause() {
+    this.postCommand('pauseVideo');
+  }
+
+  public stop() {
+    this.postCommand('stopVideo');
+    if (this.iframe) {
+      this.iframe.src = 'about:blank';
+    }
+    if (this.wrapper) {
+      this.wrapper.style.display = 'none';
+    }
+  }
+
+  public setVolume(volume: number, muted: boolean) {
+    this.pendingVolume = Math.round(Math.max(0, Math.min(1, volume)) * 100);
+    this.pendingMuted = muted;
+    this.applyVolume();
+  }
+}
+
+export const youtubePlayer = new YouTubeAudioController();

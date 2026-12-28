@@ -1,0 +1,5 @@
+archi-room.blend
+*.blend1
+docs/
+.env
+.env.local

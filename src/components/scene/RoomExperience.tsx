@@ -1,0 +1,253 @@
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { ContactShadows } from '@react-three/drei';
+import { ROOM_MODEL_URL } from '../../constants/meshNames';
+import { useRoomStore } from '../../store/useRoomStore';
+import { getTrackById } from '../../data/vinylTracks';
+import { vinylAudio } from '../../utils/vinylAudio';
+import { spotifyPlayer } from '../../utils/spotifyPlayer';
+import { youtubePlayer } from '../../utils/youtubePlayer';
+import { CameraRig } from './CameraRig';
+import { CharacterController } from './CharacterController';
+import { CozyFallbackRoom } from './CozyFallbackRoom';
+import { RoomGlbLoader } from './RoomGlbLoader';
+import { StarryNightSky } from './StarryNightSky';
+
+/**
+ * Orchestrates the 3D scene, lighting, GLB detection, and the turntable -> audio state machine.
+ */
+export function RoomExperience() {
+  const [hasGlbFile, setHasGlbFile] = useState(false);
+  const lastSpotifyUriRef = useRef<string | null>(null);
+  const lastYoutubeIdRef = useRef<string | null>(null);
+
+  const lampOn = useRoomStore((s) => s.lampOn);
+  const stringLightsOn = useRoomStore((s) => s.stringLightsOn);
+  const turntablePhase = useRoomStore((s) => s.turntablePhase);
+  const mountedTrackId = useRoomStore((s) => s.mountedTrackId);
+  const volume = useRoomStore((s) => s.volume);
+  const isMuted = useRoomStore((s) => s.isMuted);
+
+  // Check if user has exported /public/models/room.glb
+  useEffect(() => {
+    let active = true;
+    fetch(ROOM_MODEL_URL, { method: 'HEAD' })
+      .then((res) => {
+        if (!active) return;
+        const contentType = res.headers.get('content-type') ?? '';
+        const looksLikeHtmlFallback = contentType.includes('text/html');
+        setHasGlbFile(res.ok && !looksLikeHtmlFallback);
+      })
+      .catch(() => {
+        if (active) setHasGlbFile(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Sync volume & mute to Web Audio, Spotify SDK, and YouTube IFrame Player
+  useEffect(() => {
+    vinylAudio.setVolume(volume, isMuted);
+    void spotifyPlayer.setVolume(volume, isMuted);
+    youtubePlayer.setVolume(volume, isMuted);
+  }, [volume, isMuted]);
+
+  // Auto-advance to the next track in the playlist when any audio source finishes
+  useEffect(() => {
+    const handleEnded = () => {
+      useRoomStore.getState().playNextTrack();
+    };
+    vinylAudio.setOnEnded(handleEnded);
+    youtubePlayer.setOnEnded(handleEnded);
+    spotifyPlayer.setOnEnded(handleEnded);
+    return () => {
+      vinylAudio.setOnEnded(null);
+      youtubePlayer.setOnEnded(null);
+      spotifyPlayer.setOnEnded(null);
+    };
+  }, []);
+
+  // Turntable state machine: opening -> placing -> needle drop SFX -> playing
+  useEffect(() => {
+    const store = useRoomStore.getState();
+
+    if (turntablePhase === 'opening') {
+      const t1 = window.setTimeout(() => {
+        const current = useRoomStore.getState();
+        const nextTrackId = current.heldTrackId;
+        if (!nextTrackId) {
+          current.setTurntablePhase('idle');
+          return;
+        }
+        current.setMountedTrackId(nextTrackId);
+        current.setHeldTrackId(null);
+        current.setTurntablePhase('placing');
+        current.setStatusMessage('Đang hạ cần kim đọc đĩa...');
+      }, 720);
+      return () => window.clearTimeout(t1);
+    }
+
+    if (turntablePhase === 'placing') {
+      const t2 = window.setTimeout(() => {
+        const current = useRoomStore.getState();
+        vinylAudio.playNeedleDropSfx();
+        current.setTurntablePhase('playing');
+        current.setCharacterAction('idle');
+        const track = getTrackById(current.mountedTrackId, current.customTracks);
+        current.setStatusMessage(
+          `Đang phát: ${track?.title ?? 'Vinyl'} — ${track?.artist ?? ''}`
+        );
+      }, 750);
+      return () => window.clearTimeout(t2);
+    }
+
+    if (turntablePhase === 'playing') {
+      const track = getTrackById(mountedTrackId, store.customTracks);
+      if (track) {
+        if (track.youtubeVideoId) {
+          lastSpotifyUriRef.current = null;
+          void spotifyPlayer.pause();
+          vinylAudio.startCrackleOnly(store.volume, store.isMuted);
+          const isResumingSame = lastYoutubeIdRef.current === track.youtubeVideoId;
+          lastYoutubeIdRef.current = track.youtubeVideoId;
+          if (isResumingSame) {
+            youtubePlayer.resume();
+          } else {
+            void youtubePlayer
+              .playVideo(track.youtubeVideoId, store.volume, store.isMuted)
+              .catch((err) => {
+                useRoomStore
+                  .getState()
+                  .setStatusMessage(
+                    err instanceof Error ? err.message : 'Không thể phát bài trên YouTube.'
+                  );
+              });
+          }
+        } else if (track.spotifyUri) {
+          lastYoutubeIdRef.current = null;
+          youtubePlayer.stop();
+          vinylAudio.startCrackleOnly(store.volume, store.isMuted);
+          const isResumingSame = lastSpotifyUriRef.current === track.spotifyUri;
+          lastSpotifyUriRef.current = track.spotifyUri;
+          const action = isResumingSame
+            ? spotifyPlayer.resume()
+            : spotifyPlayer.playUri(track.spotifyUri);
+          void action.catch((err) => {
+            useRoomStore
+              .getState()
+              .setStatusMessage(
+                err instanceof Error ? err.message : 'Không thể phát bài trên Spotify.'
+              );
+          });
+        } else {
+          lastSpotifyUriRef.current = null;
+          lastYoutubeIdRef.current = null;
+          youtubePlayer.stop();
+          void spotifyPlayer.pause();
+          vinylAudio.playTrack(track, store.volume, store.isMuted);
+        }
+      }
+      return;
+    }
+
+    if (turntablePhase === 'paused') {
+      vinylAudio.pause();
+      youtubePlayer.pause();
+      void spotifyPlayer.pause();
+      return;
+    }
+
+    if (turntablePhase === 'stopping') {
+      lastSpotifyUriRef.current = null;
+      lastYoutubeIdRef.current = null;
+      vinylAudio.stop();
+      youtubePlayer.stop();
+      void spotifyPlayer.pause();
+      const t3 = window.setTimeout(() => {
+        const current = useRoomStore.getState();
+        current.setMountedTrackId(null);
+        current.setTurntablePhase('idle');
+        current.setStatusMessage('Đã cất đĩa về kệ. Chọn đĩa khác để tiếp tục!');
+      }, 650);
+      return () => window.clearTimeout(t3);
+    }
+
+    if (turntablePhase === 'idle') {
+      lastYoutubeIdRef.current = null;
+      vinylAudio.stop();
+      youtubePlayer.stop();
+      void spotifyPlayer.pause();
+    }
+  }, [turntablePhase, mountedTrackId]);
+
+  return (
+    <>
+      <color attach="background" args={['#0b0c16']} />
+      <StarryNightSky />
+
+      {/* Warm cozy ambient + key light (lightweight for high FPS) */}
+      <ambientLight intensity={0.42} color="#ffd8b5" />
+      <directionalLight
+        position={[3.5, 5.5, 4.2]}
+        intensity={0.85}
+        color="#ffe5c4"
+        castShadow
+        shadow-mapSize={
+          typeof window !== 'undefined' && window.innerWidth < 768
+            ? [512, 512]
+            : [1024, 1024]
+        }
+        shadow-bias={-0.0004}
+      />
+
+      {/* Toggleable warm floor lamp point light */}
+      <pointLight
+        position={[-1.76, 1.61, -1.56]}
+        intensity={lampOn ? 2.1 : 0}
+        distance={5.5}
+        decay={1.8}
+        color="#ffad5c"
+      />
+
+      {/* Distributed soft warm lights along the 3 draped string-light arcs (no single center hotspot) */}
+      <pointLight
+        position={[1.55, 2.04, -0.56]}
+        intensity={stringLightsOn ? 0.34 : 0}
+        distance={2.2}
+        decay={1.8}
+        color="#ffd6a8"
+      />
+      <pointLight
+        position={[1.55, 2.02, 0.12]}
+        intensity={stringLightsOn ? 0.32 : 0}
+        distance={2.2}
+        decay={1.8}
+        color="#ffe2ba"
+      />
+      <pointLight
+        position={[1.55, 2.04, 0.8]}
+        intensity={stringLightsOn ? 0.34 : 0}
+        distance={2.2}
+        decay={1.8}
+        color="#ffd4c2"
+      />
+
+      <Suspense fallback={null}>
+        {hasGlbFile ? <RoomGlbLoader /> : <CozyFallbackRoom />}
+      </Suspense>
+
+      <CharacterController />
+
+      <ContactShadows
+        position={[0, 0.01, 0]}
+        opacity={0.45}
+        scale={7}
+        blur={2.2}
+        far={2.5}
+        color="#120b08"
+      />
+
+      <CameraRig />
+    </>
+  );
+}
