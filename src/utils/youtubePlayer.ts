@@ -10,7 +10,7 @@ const VINYL_PALETTE = [
 ];
 
 export function getYouTubeApiKey(): string {
-  const envKey = (import.meta.env.VITE_YOUTUBE_API_KEY as string | undefined)?.trim();
+  const envKey = import.meta.env.YOUTUBE_API_KEY?.trim();
   if (envKey && envKey !== 'your_youtube_api_key_here') return envKey;
   return (localStorage.getItem(YT_KEY_STORAGE) ?? '').trim();
 }
@@ -192,6 +192,7 @@ class YouTubeAudioController {
   private wrapper: HTMLDivElement | null = null;
   private iframe: HTMLIFrameElement | null = null;
   private currentVideoId: string | null = null;
+  private iframeReady = false;
   private pendingVolume = 70;
   private pendingMuted = false;
   private onEndedCallback: (() => void) | null = null;
@@ -215,14 +216,21 @@ class YouTubeAudioController {
       try {
         const data =
           typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+
+        if (data?.event === 'onReady') {
+          this.iframeReady = true;
+          this.applyVolume();
+          this.postCommand('playVideo');
+        }
+
         const playerState =
           data?.event === 'onStateChange'
             ? data.info
-            : data?.event === 'infoDelivery'
-              ? data.info?.playerState
+            : data?.event === 'infoDelivery' && typeof data.info?.playerState === 'number'
+              ? data.info.playerState
               : null;
 
-        // YouTube playerState === 0 means ENDED
+        // YouTube playerState === 0 means ENDED -> auto-advance to next track!
         if (
           playerState === 0 &&
           this.currentVideoId &&
@@ -266,7 +274,7 @@ class YouTubeAudioController {
     wrapper.style.border = '1px solid rgba(253, 230, 138, 0.2)';
     wrapper.style.background = 'rgba(24, 19, 16, 0.94)';
     wrapper.style.boxShadow = '0 12px 32px rgba(0, 0, 0, 0.55)';
-    wrapper.style.zIndex = '15';
+    wrapper.style.zIndex = '9';
 
     const iframe = document.createElement('iframe');
     iframe.id = 'vinyl-yt-hidden-iframe';
@@ -276,16 +284,20 @@ class YouTubeAudioController {
     iframe.style.border = '0';
 
     iframe.addEventListener('load', () => {
+      if (!iframe.src || iframe.src === 'about:blank') return;
       this.bindMessageListener();
-      window.setTimeout(() => {
-        // Subscribe to YouTube iframe state events (for auto-next on ended)
+      this.iframeReady = true;
+      const subscribe = () => {
         iframe.contentWindow?.postMessage(
-          JSON.stringify({ event: 'listening' }),
+          JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
           '*'
         );
+        this.postCommand('addEventListener', ['onStateChange']);
         this.applyVolume();
         this.postCommand('playVideo');
-      }, 400);
+      };
+      subscribe();
+      window.setTimeout(subscribe, 450);
     });
 
     wrapper.appendChild(iframe);
@@ -301,7 +313,7 @@ class YouTubeAudioController {
     const win = this.iframe?.contentWindow;
     if (!win) return;
     win.postMessage(
-      JSON.stringify({ event: 'command', func, args }),
+      JSON.stringify({ event: 'command', func, args, id: 1, channel: 'widget' }),
       '*'
     );
   }
@@ -311,19 +323,37 @@ class YouTubeAudioController {
     this.postCommand(this.pendingMuted ? 'mute' : 'unMute');
   }
 
+  /**
+   * Call synchronously inside a user click/tap handler to preserve mobile autoplay gesture,
+   * or when auto-advancing to the next track (reuses the same unlocked iframe via loadVideoById).
+   */
   public async playVideo(videoId: string, volume: number, muted: boolean): Promise<void> {
-    this.currentVideoId = videoId;
-    this.endedForVideoId = null;
     this.pendingVolume = Math.round(Math.max(0, Math.min(1, volume)) * 100);
     this.pendingMuted = muted;
 
     const iframe = this.ensurePlayerDom();
+    const isSameVideo = this.currentVideoId === videoId;
+    this.currentVideoId = videoId;
+    this.endedForVideoId = null;
+
+    // Reuse existing loaded iframe via postMessage so mobile audio stays unlocked for auto-next!
+    if (this.iframeReady && iframe.src && iframe.src !== 'about:blank') {
+      if (!isSameVideo) {
+        this.postCommand('loadVideoById', [videoId]);
+      }
+      this.applyVolume();
+      this.postCommand('playVideo');
+      return;
+    }
+
+    this.iframeReady = false;
     const params = new URLSearchParams({
       autoplay: '1',
       enablejsapi: '1',
       controls: '1',
       playsinline: '1',
       rel: '0',
+      origin: window.location.origin,
     });
     iframe.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
   }
@@ -340,9 +370,8 @@ class YouTubeAudioController {
 
   public stop() {
     this.postCommand('stopVideo');
-    if (this.iframe) {
-      this.iframe.src = 'about:blank';
-    }
+    this.currentVideoId = null;
+    this.endedForVideoId = null;
     if (this.wrapper) {
       this.wrapper.style.display = 'none';
     }

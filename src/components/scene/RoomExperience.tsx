@@ -180,23 +180,21 @@ export function RoomExperience() {
     }
   }, [turntablePhase, mountedTrackId]);
 
+  const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+
   return (
     <>
       <color attach="background" args={['#0b0c16']} />
       <StarryNightSky />
 
-      {/* Warm cozy ambient + key light (lightweight for high FPS) */}
-      <ambientLight intensity={0.42} color="#ffd8b5" />
+      {/* Warm cozy ambient + key light (slightly brighter on mobile screens) */}
+      <ambientLight intensity={isMobile ? 0.62 : 0.42} color="#ffd8b5" />
       <directionalLight
         position={[3.5, 5.5, 4.2]}
-        intensity={0.85}
+        intensity={isMobile ? 1.15 : 0.85}
         color="#ffe5c4"
         castShadow
-        shadow-mapSize={
-          typeof window !== 'undefined' && window.innerWidth < 768
-            ? [512, 512]
-            : [1024, 1024]
-        }
+        shadow-mapSize={isMobile ? [512, 512] : [1024, 1024]}
         shadow-bias={-0.0004}
       />
 

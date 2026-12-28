@@ -22,6 +22,7 @@ import {
   getYouTubeApiKey,
   searchYouTubeMusic,
   setStoredYouTubeApiKey,
+  youtubePlayer,
 } from '../../utils/youtubePlayer';
 import {
   getSpotifyClientId,
@@ -63,9 +64,8 @@ export function VinylPickerModal() {
   const setStatusMessage = useRoomStore((s) => s.setStatusMessage);
 
   const hasEnvClientId = Boolean(
-    (import.meta.env.VITE_SPOTIFY_CLIENT_ID as string | undefined)?.trim() &&
-      (import.meta.env.VITE_SPOTIFY_CLIENT_ID as string | undefined)?.trim() !==
-        'your_spotify_client_id_here'
+    import.meta.env.SPOTIFY_CLIENT_ID?.trim() &&
+      import.meta.env.SPOTIFY_CLIENT_ID?.trim() !== 'your_spotify_client_id_here'
   );
 
   const [activeTab, setActiveTab] = useState<'public' | 'spotify' | 'playlist'>('public');
@@ -256,6 +256,17 @@ export function VinylPickerModal() {
     setSelectedPlaylistId(newId);
   };
 
+  const handleSelectTrack = (track: VinylTrack, queue?: VinylTrack[]) => {
+    const { volume, isMuted } = useRoomStore.getState();
+    // Start YouTube / Spotify synchronously inside the user tap gesture so mobile autoplay works!
+    if (track.youtubeVideoId) {
+      void youtubePlayer.playVideo(track.youtubeVideoId, volume, isMuted);
+    } else if (track.spotifyUri) {
+      spotifyPlayer.activate();
+    }
+    selectCustomTrackForTurntable(track, queue);
+  };
+
   const handleLogin = async () => {
     setSpotifyError(null);
     try {
@@ -393,7 +404,7 @@ export function VinylPickerModal() {
               <div className="mb-3 space-y-2 rounded-2xl border border-amber-200/15 bg-black/30 p-3">
                 <p className="text-[11px] text-amber-100/75">
                   Gắn <strong>YouTube Data API v3 Key</strong> (hoặc thêm{' '}
-                  <code>VITE_YOUTUBE_API_KEY</code> vào file <code>.env</code>) để
+                  <code>YOUTUBE_API_KEY</code> vào file <code>.env</code>) để
                   search mọi bài hát mới &amp; nghe <strong>full bài</strong>.
                 </p>
                 <div className="flex gap-2">
@@ -446,7 +457,7 @@ export function VinylPickerModal() {
                     }`}
                   >
                     <button
-                      onClick={() => selectCustomTrackForTurntable(track, publicResults)}
+                      onClick={() => handleSelectTrack(track, publicResults)}
                       className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
                     >
                       {track.coverUrl ? (
@@ -498,7 +509,7 @@ export function VinylPickerModal() {
                     </button>
 
                     <button
-                      onClick={() => selectCustomTrackForTurntable(track, publicResults)}
+                      onClick={() => handleSelectTrack(track, publicResults)}
                       className="shrink-0 cursor-pointer rounded-xl bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-medium text-amber-200 transition hover:bg-amber-500/35"
                     >
                       {isCurrent && turntablePhase === 'playing'
@@ -592,11 +603,7 @@ export function VinylPickerModal() {
                           <button
                             onClick={() => {
                               const first = selectedPlaylist.tracks[0];
-                              if (first.spotifyUri) spotifyPlayer.activate();
-                              selectCustomTrackForTurntable(
-                                first,
-                                selectedPlaylist.tracks
-                              );
+                              handleSelectTrack(first, selectedPlaylist.tracks);
                             }}
                             className="flex cursor-pointer items-center gap-1 rounded-xl bg-amber-500/30 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/45"
                           >
@@ -638,13 +645,9 @@ export function VinylPickerModal() {
                               }`}
                             >
                               <button
-                                onClick={() => {
-                                  if (track.spotifyUri) spotifyPlayer.activate();
-                                  selectCustomTrackForTurntable(
-                                    track,
-                                    selectedPlaylist.tracks
-                                  );
-                                }}
+                                onClick={() =>
+                                  handleSelectTrack(track, selectedPlaylist.tracks)
+                                }
                                 className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
                               >
                                 {track.coverUrl ? (

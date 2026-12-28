@@ -19,7 +19,7 @@ export function getSpotifyRedirectUri(): string {
 }
 
 export function getSpotifyClientId(): string {
-  const envId = (import.meta.env.VITE_SPOTIFY_CLIENT_ID as string | undefined)?.trim();
+  const envId = import.meta.env.SPOTIFY_CLIENT_ID?.trim();
   if (envId && envId !== 'your_spotify_client_id_here') return envId;
   return (localStorage.getItem(STORAGE_KEYS.CLIENT_ID) ?? '').trim();
 }

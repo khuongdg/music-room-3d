@@ -3,9 +3,9 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 
 const IS_MOBILE = typeof window !== 'undefined' && window.innerWidth < 768;
-const STAR_COUNT = IS_MOBILE ? 700 : 1300;
-const DUST_COUNT = IS_MOBILE ? 36 : 65;
-const SHOOTING_STAR_COUNT = IS_MOBILE ? 2 : 4;
+const STAR_COUNT = IS_MOBILE ? 1050 : 1300;
+const DUST_COUNT = IS_MOBILE ? 48 : 65;
+const SHOOTING_STAR_COUNT = 4;
 
 interface ShootingStarState {
   active: boolean;
@@ -142,7 +142,7 @@ export function StarryNightSky() {
           vAlpha = twinkle;
 
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = aSize * (0.85 + 0.3 * twinkle) * uPixelRatio * (34.0 / -mvPosition.z);
+          gl_PointSize = aSize * (0.9 + 0.3 * twinkle) * uPixelRatio * (${IS_MOBILE ? '44.0' : '34.0'} / -mvPosition.z);
           gl_Position = projectionMatrix * mvPosition;
         }
       `,
@@ -222,7 +222,14 @@ export function StarryNightSky() {
 
   // 4. Tapered shooting-star geometry oriented along +Z (so lookAt aligns head->tail!)
   const { shootingGeometry, shootingMaterials } = useMemo(() => {
-    const geo = new THREE.CylinderGeometry(0.004, 0.036, 3.2, 6, 1, false);
+    const geo = new THREE.CylinderGeometry(
+      0.006,
+      IS_MOBILE ? 0.052 : 0.038,
+      3.8,
+      6,
+      1,
+      false
+    );
     // Cylinder defaults to Y-axis (top=+Y, bottom=-Y). Rotate +90deg X so thin tail is -Z and bright head is +Z.
     geo.rotateX(Math.PI / 2);
 
@@ -240,8 +247,8 @@ export function StarryNightSky() {
           vertexShader: /* glsl */ `
             varying float vAlong;
             void main() {
-              // position.z goes from -1.6 (tail) to +1.6 (head)
-              vAlong = clamp((position.z + 1.6) / 3.2, 0.0, 1.0);
+              // position.z goes from -1.9 (tail) to +1.9 (head)
+              vAlong = clamp((position.z + 1.9) / 3.8, 0.0, 1.0);
               gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
             }
           `,
@@ -295,12 +302,16 @@ export function StarryNightSky() {
           s.duration = 1.2 + Math.random() * 0.85;
           s.distance = 12 + Math.random() * 8;
 
-          // Spawn around the distant sky dome (radius 15..24, well behind the room)
-          const r = 15 + Math.random() * 9;
-          const angle = Math.random() * Math.PI * 2;
+          // Bias shooting stars into the visible sky quadrant behind/above the room (+X, -Z)
+          // so portrait mobile viewports always see frequent shooting stars
+          const r = 13 + Math.random() * 8;
+          const angle =
+            i % 2 === 0
+              ? -Math.PI * 0.55 + Math.random() * Math.PI * 0.65
+              : Math.random() * Math.PI * 2;
           s.start.set(
             Math.cos(angle) * r,
-            3.5 + Math.random() * 8.5,
+            4.5 + Math.random() * 6.5,
             Math.sin(angle) * r
           );
 
@@ -330,7 +341,7 @@ export function StarryNightSky() {
 
         if (s.progress >= 1) {
           s.active = false;
-          s.cooldown = 3.5 + Math.random() * 6.5;
+          s.cooldown = 2.0 + Math.random() * 4.5;
           mat.uniforms.uOpacity.value = 0;
           mesh.visible = false;
         }
