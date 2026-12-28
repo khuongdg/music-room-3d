@@ -163,10 +163,10 @@ export function RoomGlbLoader() {
       const localCtr = box.getCenter(new THREE.Vector3());
       scene.worldToLocal(localCtr);
       speakerLCenterRef.current.copy(localCtr);
-      // Emit right from Speaker_L's front woofer cone, floating gently forward & up
+      // Emit straight out of Speaker_L's front woofer (+Z) and rise vertically right above the speaker
       emitters.push({
-        origin: [localCtr.x - 0.13, localCtr.y - 0.04, localCtr.z + 0.06],
-        dirXZ: [-0.6, 0.8],
+        origin: [localCtr.x - 0.02, localCtr.y - 0.06, localCtr.z + 0.24],
+        dirXZ: [-0.08, 0.99],
       });
     }
     if (spR) {

@@ -10,8 +10,6 @@ import type { VinylTrack } from '../types/room';
 class VinylAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
-  private crackleNode: AudioBufferSourceNode | null = null;
-  private crackleGain: GainNode | null = null;
   private htmlAudio: HTMLAudioElement | null = null;
   private synthInterval: number | null = null;
   private chordIndex = 0;
@@ -89,55 +87,6 @@ class VinylAudioEngine {
     noise.start(now);
   }
 
-  private startCrackleLoop() {
-    if (!this.ctx || !this.masterGain || this.crackleNode) return;
-    const duration = 3;
-    const sampleRate = this.ctx.sampleRate;
-    const buffer = this.ctx.createBuffer(1, sampleRate * duration, sampleRate);
-    const data = buffer.getChannelData(0);
-
-    for (let i = 0; i < data.length; i++) {
-      const dust = Math.random() < 0.0009 ? (Math.random() * 2 - 1) * 0.65 : 0;
-      const hiss = (Math.random() * 2 - 1) * 0.012;
-      data[i] = dust + hiss;
-    }
-
-    const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
-    src.loop = true;
-
-    const hp = this.ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.value = 1200;
-
-    const gain = this.ctx.createGain();
-    gain.gain.value = 0.18;
-
-    src.connect(hp);
-    hp.connect(gain);
-    gain.connect(this.masterGain);
-    src.start();
-
-    this.crackleNode = src;
-    this.crackleGain = gain;
-  }
-
-  private stopCrackleLoop() {
-    if (this.crackleNode) {
-      try {
-        this.crackleNode.stop();
-      } catch {
-        // ignore if already stopped
-      }
-      this.crackleNode.disconnect();
-      this.crackleNode = null;
-    }
-    if (this.crackleGain) {
-      this.crackleGain.disconnect();
-      this.crackleGain = null;
-    }
-  }
-
   private playSynthChord(freqs: number[], durationSec: number) {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
@@ -174,11 +123,9 @@ class VinylAudioEngine {
     });
   }
 
-  public startCrackleOnly(volume: number, muted: boolean) {
-    this.ensureContext();
+  public startCrackleOnly(_volume: number, _muted: boolean) {
+    // Keep audio crisp and clean without continuous vinyl static/hiss
     this.stopMusicOnly();
-    this.setVolume(volume * 0.55, muted);
-    this.startCrackleLoop();
   }
 
   public playTrack(track: VinylTrack, volume: number, muted: boolean) {
@@ -190,8 +137,6 @@ class VinylAudioEngine {
       this.currentTrackId = track.id;
       this.chordIndex = 0;
     }
-
-    this.startCrackleLoop();
 
     if (track.audioUrl) {
       if (!this.htmlAudio) {
@@ -224,7 +169,6 @@ class VinylAudioEngine {
   }
 
   public pause() {
-    this.stopCrackleLoop();
     if (this.htmlAudio) {
       this.htmlAudio.pause();
     }
@@ -247,7 +191,6 @@ class VinylAudioEngine {
   }
 
   public stop() {
-    this.stopCrackleLoop();
     this.stopMusicOnly();
     this.currentTrackId = null;
     this.chordIndex = 0;

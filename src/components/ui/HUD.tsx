@@ -4,6 +4,7 @@ import {
   Disc3,
   Lamp,
   Lightbulb,
+  Music,
   Pause,
   Play,
   SkipBack,
@@ -242,23 +243,50 @@ export function HUD() {
                     )}
                   </button>
                   <div
-                    className={`flex items-center overflow-hidden transition-all duration-200 ${
-                      volumeOpen ? 'ml-1.5 w-24 opacity-100' : 'ml-0 w-0 opacity-0'
+                    className={`flex items-center transition-all duration-200 ${
+                      volumeOpen
+                        ? 'ml-2 w-24 opacity-100 sm:w-28'
+                        : 'pointer-events-none ml-0 w-0 overflow-hidden opacity-0'
                     }`}
                   >
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={isMuted ? 0 : volume}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        if (isMuted && val > 0) toggleMute();
-                        setVolume(val);
-                      }}
-                      className="h-1 w-24 cursor-pointer accent-amber-400"
-                    />
+                    <div className="relative flex h-7 w-full items-center px-2">
+                      {/* Background track */}
+                      <div className="h-1.5 w-full rounded-full bg-amber-100/20">
+                        {/* Filled amber level */}
+                        <div
+                          className="h-full rounded-full bg-amber-400"
+                          style={{
+                            width: `${(isMuted ? 0 : volume) * 100}%`,
+                          }}
+                        />
+                      </div>
+
+                      {/* Musical note draggable thumb */}
+                      <div
+                        className="pointer-events-none absolute top-1/2 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-amber-200/70 bg-amber-400 text-[#201814] shadow-md"
+                        style={{
+                          left: `calc(${(isMuted ? 0 : volume) * 100}% + ${8 - (isMuted ? 0 : volume) * 16}px)`,
+                        }}
+                      >
+                        <Music className="h-3 w-3 stroke-[2.5]" />
+                      </div>
+
+                      {/* Native accessible range overlay for smooth touch & mouse dragging */}
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        value={isMuted ? 0 : volume}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          if (isMuted && val > 0) toggleMute();
+                          setVolume(val);
+                        }}
+                        aria-label="Âm lượng"
+                        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                      />
+                    </div>
                   </div>
                 </div>
               </>

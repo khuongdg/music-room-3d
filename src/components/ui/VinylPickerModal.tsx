@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Check,
+  ChevronDown,
   Disc3,
   Globe,
   Heart,
@@ -75,6 +76,7 @@ export function VinylPickerModal() {
     () => userPlaylists[0]?.id ?? ''
   );
   const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [playlistDropdownOpen, setPlaylistDropdownOpen] = useState(false);
   const [pickerTrack, setPickerTrack] = useState<VinylTrack | null>(null);
   const [quickNewPlaylistName, setQuickNewPlaylistName] = useState('');
 
@@ -527,7 +529,7 @@ export function VinylPickerModal() {
         {activeTab === 'playlist' && (
           <div className="flex min-h-0 flex-1 flex-col">
             {/* Create new custom-named playlist */}
-            <div className="mb-3 flex gap-2">
+            <div className="mb-3 flex items-center gap-2">
               <input
                 type="text"
                 value={newPlaylistName}
@@ -535,31 +537,84 @@ export function VinylPickerModal() {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleCreatePlaylist();
                 }}
-                placeholder="Đặt tên playlist mới (VD: Chill đêm khuya)..."
-                className="flex-1 rounded-xl border border-amber-100/15 bg-black/35 px-3 py-2 text-base text-amber-50 placeholder:text-amber-100/40 focus:border-rose-400/50 focus:outline-none sm:text-xs"
+                placeholder="Đặt tên playlist mới..."
+                className="min-w-0 flex-1 rounded-xl border border-amber-100/15 bg-black/35 px-3 py-2 text-base text-amber-50 placeholder:text-amber-100/40 focus:border-rose-400/50 focus:outline-none sm:text-xs"
               />
               <button
                 onClick={handleCreatePlaylist}
-                className="flex cursor-pointer items-center gap-1 rounded-xl bg-rose-500/25 px-3 py-2 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/40"
+                className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl bg-rose-500/25 px-3 py-2 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/40"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Tạo
               </button>
             </div>
 
-            {/* Responsive Master-Detail: vertical scrollable sidebar on sm+, dropdown on mobile */}
-            <div className="mb-2.5 sm:hidden">
-              <select
-                value={selectedPlaylist?.id ?? ''}
-                onChange={(e) => setSelectedPlaylistId(e.target.value)}
-                className="w-full rounded-xl border border-amber-100/15 bg-black/40 px-3 py-2 text-base text-amber-50 focus:border-rose-400/50 focus:outline-none sm:text-xs"
+            {/* Custom Cozy Dropdown on Mobile (replaces native browser <select>) */}
+            <div className="relative mb-2.5 sm:hidden">
+              <button
+                type="button"
+                onClick={() => setPlaylistDropdownOpen((v) => !v)}
+                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-amber-200/20 bg-black/35 px-3.5 py-2.5 text-left text-xs font-medium text-amber-50 transition hover:border-amber-300/35"
               >
-                {userPlaylists.map((pl) => (
-                  <option key={pl.id} value={pl.id} className="bg-[#231a15]">
-                    {pl.name}
-                  </option>
-                ))}
-              </select>
+                <span className="flex min-w-0 items-center gap-2">
+                  {selectedPlaylist?.id === FAVORITE_PLAYLIST_ID ? (
+                    <Heart className="h-3.5 w-3.5 shrink-0 fill-current text-rose-400" />
+                  ) : (
+                    <ListMusic className="h-3.5 w-3.5 shrink-0 text-amber-300/80" />
+                  )}
+                  <span className="truncate">
+                    {selectedPlaylist?.name ?? 'Chọn playlist'}
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1 text-amber-200/70">
+                  {userPlaylists.length > 1 && (
+                    <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+                      {userPlaylists.length} mục
+                    </span>
+                  )}
+                  <ChevronDown
+                    className={`h-4 w-4 transition-transform duration-200 ${
+                      playlistDropdownOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </span>
+              </button>
+
+              {playlistDropdownOpen && (
+                <div className="absolute right-0 left-0 z-20 mt-1.5 max-h-52 space-y-1 overflow-y-auto rounded-2xl border border-amber-200/20 bg-[#2a1f19] p-1.5 shadow-2xl">
+                  {userPlaylists.map((pl) => {
+                    const isSelected = pl.id === selectedPlaylist?.id;
+                    const isFav = pl.id === FAVORITE_PLAYLIST_ID;
+                    return (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedPlaylistId(pl.id);
+                          setPlaylistDropdownOpen(false);
+                        }}
+                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium transition ${
+                          isSelected
+                            ? 'bg-rose-500/25 text-rose-100'
+                            : 'text-amber-100/80 hover:bg-white/10 hover:text-amber-50'
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          {isFav ? (
+                            <Heart className="h-3.5 w-3.5 shrink-0 fill-current text-rose-400" />
+                          ) : (
+                            <ListMusic className="h-3.5 w-3.5 shrink-0 text-amber-200/65" />
+                          )}
+                          <span className="truncate">{pl.name}</span>
+                        </span>
+                        {isSelected && (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-rose-300" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="flex min-h-[240px] flex-1 gap-3 overflow-hidden">
@@ -955,7 +1010,7 @@ export function VinylPickerModal() {
               </div>
 
               {/* Create custom-named playlist & add immediately */}
-              <div className="flex gap-2 border-t border-amber-100/10 pt-3">
+              <div className="flex items-center gap-2 border-t border-amber-100/10 pt-3">
                 <input
                   type="text"
                   value={quickNewPlaylistName}
@@ -964,11 +1019,11 @@ export function VinylPickerModal() {
                     if (e.key === 'Enter') handleQuickCreateAndAdd();
                   }}
                   placeholder="Tên playlist mới..."
-                  className="flex-1 rounded-xl border border-amber-100/15 bg-black/35 px-2.5 py-1.5 text-base text-amber-50 placeholder:text-amber-100/35 focus:border-rose-400/50 focus:outline-none sm:text-xs"
+                  className="min-w-0 flex-1 rounded-xl border border-amber-100/15 bg-black/35 px-3 py-2 text-base text-amber-50 placeholder:text-amber-100/35 focus:border-rose-400/50 focus:outline-none sm:py-1.5 sm:text-xs"
                 />
                 <button
                   onClick={handleQuickCreateAndAdd}
-                  className="cursor-pointer rounded-xl bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-400"
+                  className="shrink-0 cursor-pointer whitespace-nowrap rounded-xl bg-rose-500 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-400 sm:py-1.5"
                 >
                   Tạo &amp; Thêm
                 </button>
