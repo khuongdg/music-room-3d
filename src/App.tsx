@@ -17,7 +17,11 @@ export function App() {
           near: 0.1,
           far: 80,
         }}
-        gl={{ antialias: true, powerPreference: 'high-performance' }}
+        gl={{
+          antialias: true,
+          powerPreference: 'high-performance',
+          preserveDrawingBuffer: true,
+        }}
       >
         <RoomExperience />
       </Canvas>

@@ -8,6 +8,7 @@ interface SpotifyPlayerInstance {
   addListener(event: string, cb: (payload: Record<string, unknown>) => void): void;
   pause(): Promise<void>;
   resume(): Promise<void>;
+  seek?: (positionMs: number) => Promise<void>;
   setVolume(volume: number): Promise<void>;
 }
 
@@ -63,9 +64,27 @@ class SpotifyPlaybackService {
   private sdkLoadPromise: Promise<void> | null = null;
   private onEndedCallback: (() => void) | null = null;
   private wasPlayingTrackUri: string | null = null;
+  private lastPositionMs = 0;
+  private lastPositionAt = 0;
+  private isPlaybackPaused = true;
 
   public setOnEnded(cb: (() => void) | null) {
     this.onEndedCallback = cb;
+  }
+
+  /** Returns smoothly interpolated current Spotify playback position in seconds. */
+  public getPlaybackPositionSec(): number {
+    if (this.lastPositionAt === 0) return 0;
+    const elapsed = this.isPlaybackPaused ? 0 : Date.now() - this.lastPositionAt;
+    return Math.max(0, (this.lastPositionMs + elapsed) / 1000);
+  }
+
+  public async seek(positionMs: number): Promise<void> {
+    if (this.player?.seek && this.status === 'ready') {
+      await this.player.seek(Math.max(0, Math.floor(positionMs))).catch(() => undefined);
+      this.lastPositionMs = Math.max(0, positionMs);
+      this.lastPositionAt = Date.now();
+    }
   }
 
   public subscribe(
@@ -154,6 +173,9 @@ class SpotifyPlaybackService {
         if (!state) return;
         const paused = Boolean(state.paused);
         const position = Number(state.position ?? 0);
+        this.lastPositionMs = position;
+        this.lastPositionAt = Date.now();
+        this.isPlaybackPaused = paused;
         const trackWindow = state.track_window as
           | { current_track?: { uri?: string }; previous_tracks?: unknown[] }
           | undefined;
@@ -275,6 +297,12 @@ class SpotifyPlaybackService {
         body: JSON.stringify({ uris: [uri] }),
       }
     );
+
+    if (res.ok || res.status === 204) {
+      this.lastPositionMs = 0;
+      this.lastPositionAt = Date.now();
+      this.isPlaybackPaused = false;
+    }
 
     if (!res.ok && res.status !== 204) {
       if (res.status === 403) {

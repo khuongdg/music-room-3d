@@ -12,3 +12,19 @@ body,
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
 }
+
+@keyframes marquee-loop {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee-loop {
+  display: inline-flex;
+  white-space: nowrap;
+  will-change: transform;
+  animation: marquee-loop var(--marquee-duration, 12s) linear infinite;
+}

@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Disc3,
   Lamp,
   Lightbulb,
+  Mic2,
   Music,
   Pause,
   Play,
@@ -20,6 +21,7 @@ import { useRoomStore } from '../../store/useRoomStore';
 import { getTrackById } from '../../data/vinylTracks';
 import type { CameraPreset } from '../../types/room';
 import { VinylPickerModal } from './VinylPickerModal';
+import { LyricsPanel } from './LyricsPanel';
 
 const CAMERA_BUTTONS: { id: CameraPreset; label: string }[] = [
   { id: 'overview', label: 'Toàn phòng' },
@@ -28,6 +30,61 @@ const CAMERA_BUTTONS: { id: CameraPreset; label: string }[] = [
   { id: 'sofa', label: 'Ghế Sofa' },
   { id: 'clock', label: 'Đồng hồ' },
 ];
+
+function MarqueeText({ text, className }: { text: string; className?: string }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const measureRef = useRef<HTMLSpanElement>(null);
+  const [overflows, setOverflows] = useState(false);
+
+  useEffect(() => {
+    const check = () => {
+      if (!containerRef.current || !measureRef.current) return;
+      setOverflows(
+        measureRef.current.scrollWidth > containerRef.current.clientWidth + 2
+      );
+    };
+    check();
+    const ro = new ResizeObserver(check);
+    if (containerRef.current) ro.observe(containerRef.current);
+    return () => ro.disconnect();
+  }, [text]);
+
+  const durationSec = Math.max(8, text.length * 0.24);
+
+  return (
+    <div
+      ref={containerRef}
+      className={`relative overflow-hidden whitespace-nowrap ${
+        overflows
+          ? '[mask-image:linear-gradient(to_right,transparent,black_8%,black_92%,transparent)]'
+          : ''
+      } ${className ?? ''}`}
+    >
+      {/* Hidden span to accurately measure single-line width */}
+      <span
+        ref={measureRef}
+        aria-hidden="true"
+        className="pointer-events-none invisible absolute whitespace-nowrap"
+      >
+        {text}
+      </span>
+
+      {overflows ? (
+        <div
+          className="animate-marquee-loop"
+          style={{ ['--marquee-duration' as string]: `${durationSec}s` }}
+        >
+          <span className="pr-8">{text}</span>
+          <span className="pr-8" aria-hidden="true">
+            {text}
+          </span>
+        </div>
+      ) : (
+        <span className="block truncate">{text}</span>
+      )}
+    </div>
+  );
+}
 
 export function HUD() {
   const cameraPreset = useRoomStore((s) => s.cameraPreset);
@@ -55,6 +112,34 @@ export function HUD() {
 
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [flashActive, setFlashActive] = useState(false);
+  const [lyricsOpen, setLyricsOpen] = useState(true);
+
+  const handleCaptureScreenshot = () => {
+    const canvas = document.querySelector('canvas');
+    if (!canvas) return;
+
+    setFlashActive(true);
+    window.setTimeout(() => setFlashActive(false), 180);
+
+    try {
+      const dataUrl = canvas.toDataURL('image/png');
+      const now = new Date();
+      const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
+        now.getDate()
+      ).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(
+        now.getMinutes()
+      ).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+      const link = document.createElement('a');
+      link.download = `cozy-music-room-${stamp}.png`;
+      link.href = dataUrl;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch {
+      // ignore screenshot errors
+    }
+  };
 
   const mountedTrack = getTrackById(mountedTrackId, customTracks);
   const heldTrack = getTrackById(heldTrackId, customTracks);
@@ -97,9 +182,16 @@ export function HUD() {
               mobileMenuOpen ? 'flex' : 'hidden'
             } flex-col items-stretch gap-1.5 rounded-2xl border border-amber-200/15 bg-[#201814]/85 p-2 backdrop-blur-md sm:flex`}
           >
-            <div className="hidden items-center justify-center py-0.5 text-amber-300/75 sm:flex">
+            <button
+              onClick={() => {
+                handleCaptureScreenshot();
+                setMobileMenuOpen(false);
+              }}
+              title="Chụp ảnh màn hình phòng 3D"
+              className="flex cursor-pointer items-center justify-center rounded-xl py-1.5 text-amber-300/85 transition hover:bg-amber-400/20 hover:text-amber-200 active:scale-95"
+            >
               <Camera className="h-4 w-4" />
-            </div>
+            </button>
             {CAMERA_BUTTONS.map((btn) => (
               <button
                 key={btn.id}
@@ -163,30 +255,43 @@ export function HUD() {
           <div className="pointer-events-auto flex w-full max-w-full items-center gap-2.5 rounded-2xl border border-amber-200/15 bg-[#201814]/85 px-3 py-2.5 backdrop-blur-md sm:w-auto sm:gap-3 sm:px-4 sm:py-3">
             {mountedTrack ? (
               <>
-                {mountedTrack.coverUrl ? (
-                  <img
-                    src={mountedTrack.coverUrl}
-                    alt={mountedTrack.title}
-                    className="h-10 w-10 shrink-0 rounded-full border border-white/15 object-cover shadow-inner sm:h-11 sm:w-11"
-                  />
-                ) : (
-                  <div
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 shadow-inner sm:h-11 sm:w-11"
-                    style={{ backgroundColor: '#121212' }}
-                  >
-                    <div
-                      className="h-3.5 w-3.5 rounded-full sm:h-4 sm:w-4"
-                      style={{ backgroundColor: mountedTrack.labelColor }}
+                <div
+                  className="relative h-10 w-10 shrink-0 animate-spin rounded-full border border-white/20 shadow-inner sm:h-11 sm:w-11"
+                  style={{
+                    animationDuration: '8s',
+                    animationPlayState:
+                      turntablePhase === 'playing' ? 'running' : 'paused',
+                  }}
+                >
+                  {mountedTrack.coverUrl ? (
+                    <img
+                      src={mountedTrack.coverUrl}
+                      alt={mountedTrack.title}
+                      className="h-full w-full rounded-full object-cover"
                     />
-                  </div>
-                )}
-                <div className="min-w-0 flex-1 sm:min-w-[140px] sm:flex-initial">
-                  <p className="truncate text-xs font-semibold text-amber-50">
-                    {mountedTrack.title}
-                  </p>
-                  <p className="truncate text-[11px] text-amber-100/65">
-                    {mountedTrack.artist}
-                  </p>
+                  ) : (
+                    <div
+                      className="flex h-full w-full items-center justify-center rounded-full"
+                      style={{ backgroundColor: '#121212' }}
+                    >
+                      <div
+                        className="h-3.5 w-3.5 rounded-full sm:h-4 sm:w-4"
+                        style={{ backgroundColor: mountedTrack.labelColor }}
+                      />
+                    </div>
+                  )}
+                  {/* Tiny vinyl center spindle hole */}
+                  <span className="pointer-events-none absolute top-1/2 left-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-amber-200/40 bg-[#181310]" />
+                </div>
+                <div className="min-w-0 flex-1 sm:w-[175px] sm:flex-initial">
+                  <MarqueeText
+                    text={mountedTrack.title}
+                    className="text-xs font-semibold text-amber-50"
+                  />
+                  <MarqueeText
+                    text={mountedTrack.artist}
+                    className="text-[11px] text-amber-100/65"
+                  />
                 </div>
                 <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
                   {playlist.length > 1 && (
@@ -225,6 +330,19 @@ export function HUD() {
                   >
                     <Square className="h-4 w-4" />
                   </button>
+                  {mountedTrack.spotifyUri && (
+                    <button
+                      onClick={() => setLyricsOpen((v) => !v)}
+                      title={lyricsOpen ? 'Ẩn lời bài hát' : 'Hiện lời bài hát'}
+                      className={`cursor-pointer rounded-xl p-2 transition ${
+                        lyricsOpen
+                          ? 'bg-amber-500/25 text-amber-200'
+                          : 'bg-white/10 text-amber-100/70 hover:bg-white/20 hover:text-amber-50'
+                      }`}
+                    >
+                      <Mic2 className="h-4 w-4" />
+                    </button>
+                  )}
                 </div>
                 <div className="ml-1 flex items-center">
                   <button
@@ -307,6 +425,22 @@ export function HUD() {
           </div>
         </div>
       )}
+
+      {/* Floating Synced Lyrics Panel (left starry space when playing Spotify) */}
+      <LyricsPanel
+        track={mountedTrack}
+        isPlaying={turntablePhase === 'playing'}
+        isOpen={lyricsOpen}
+        onClose={() => setLyricsOpen(false)}
+      />
+
+      {/* Subtle camera shutter flash feedback */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none fixed inset-0 z-30 bg-amber-50 transition-opacity duration-150 ${
+          flashActive ? 'opacity-45' : 'opacity-0'
+        }`}
+      />
 
       {/* Vinyl Picker & Spotify Search Modal */}
       <VinylPickerModal />

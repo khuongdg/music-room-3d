@@ -954,7 +954,7 @@ export function VinylPickerModal() {
             onClick={() => setPickerTrack(null)}
           >
             <div
-              className="w-full max-w-sm rounded-2xl border border-amber-200/20 bg-[#2a1f19] p-4 shadow-2xl"
+              className="flex w-full max-w-sm flex-col rounded-2xl border border-amber-200/20 bg-[#2a1f19] p-4 shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="mb-3 flex items-start justify-between gap-2">
@@ -974,12 +974,32 @@ export function VinylPickerModal() {
                 </button>
               </div>
 
-              {/* Tick checkboxes for custom playlists */}
-              <div className="mb-3 max-h-48 space-y-1.5 overflow-y-auto pr-1">
+              {/* Create custom-named playlist & add immediately (pinned at top) */}
+              <div className="mb-3 flex items-center gap-2 border-b border-amber-100/10 pb-3">
+                <input
+                  type="text"
+                  value={quickNewPlaylistName}
+                  onChange={(e) => setQuickNewPlaylistName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleQuickCreateAndAdd();
+                  }}
+                  placeholder="Tên playlist mới..."
+                  className="min-w-0 flex-1 rounded-xl border border-amber-100/15 bg-black/35 px-3 py-2 text-base text-amber-50 placeholder:text-amber-100/35 focus:border-rose-400/50 focus:outline-none sm:py-1.5 sm:text-xs"
+                />
+                <button
+                  onClick={handleQuickCreateAndAdd}
+                  className="shrink-0 cursor-pointer whitespace-nowrap rounded-xl bg-rose-500 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-400 sm:py-1.5"
+                >
+                  Tạo &amp; Thêm
+                </button>
+              </div>
+
+              {/* Fixed-height scrollable list of custom playlists */}
+              <div className="h-44 space-y-1.5 overflow-y-auto pr-1">
                 {customPlaylists.length === 0 ? (
-                  <p className="py-3 text-center text-[11px] text-amber-100/50">
-                    Chưa có playlist tự đặt tên. Hãy nhập tên bên dưới để tạo!
-                  </p>
+                  <div className="flex h-full items-center justify-center text-center text-[11px] text-amber-100/50">
+                    Chưa có playlist tự đặt tên. Hãy nhập tên phía trên để tạo!
+                  </div>
                 ) : (
                   customPlaylists.map((pl) => {
                     const checked = pl.tracks.some((t) => t.id === pickerTrack.id);
@@ -1007,26 +1027,6 @@ export function VinylPickerModal() {
                     );
                   })
                 )}
-              </div>
-
-              {/* Create custom-named playlist & add immediately */}
-              <div className="flex items-center gap-2 border-t border-amber-100/10 pt-3">
-                <input
-                  type="text"
-                  value={quickNewPlaylistName}
-                  onChange={(e) => setQuickNewPlaylistName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleQuickCreateAndAdd();
-                  }}
-                  placeholder="Tên playlist mới..."
-                  className="min-w-0 flex-1 rounded-xl border border-amber-100/15 bg-black/35 px-3 py-2 text-base text-amber-50 placeholder:text-amber-100/35 focus:border-rose-400/50 focus:outline-none sm:py-1.5 sm:text-xs"
-                />
-                <button
-                  onClick={handleQuickCreateAndAdd}
-                  className="shrink-0 cursor-pointer whitespace-nowrap rounded-xl bg-rose-500 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-400 sm:py-1.5"
-                >
-                  Tạo &amp; Thêm
-                </button>
               </div>
             </div>
           </div>
