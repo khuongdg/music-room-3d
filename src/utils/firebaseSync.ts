@@ -59,9 +59,9 @@ export function isFirebaseConfigured(): boolean {
   const cfg = getFirebaseConfig();
   return Boolean(
     cfg.apiKey &&
-      cfg.projectId &&
-      cfg.apiKey !== 'your_firebase_api_key_here' &&
-      cfg.projectId !== 'your-project-id'
+    cfg.projectId &&
+    cfg.apiKey !== 'your_firebase_api_key_here' &&
+    cfg.projectId !== 'your-project-id'
   );
 }
 
@@ -124,11 +124,92 @@ export function subscribeAuthState(
   });
 }
 
+const DEFAULT_SYNTH_CHORDS: number[][] = [[220, 261.63, 329.63, 392]];
+
 /**
- * Strips undefined values recursively because Firestore rejects `undefined` fields.
+ * Firestore does NOT support nested arrays (like `synthChords: number[][]`) or `undefined`.
+ * Strip `synthChords` and `undefined` before writing, and restore `synthChords` on read.
  */
-function stripUndefined<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
+function sanitizeTrackForFirestore(
+  track: VinylTrack
+): Omit<VinylTrack, 'synthChords'> {
+  const { synthChords: _ignored, ...rest } = track;
+  return JSON.parse(JSON.stringify(rest)) as Omit<VinylTrack, 'synthChords'>;
+}
+
+function restoreTrackFromFirestore(raw: Partial<VinylTrack>): VinylTrack {
+  return {
+    ...(raw as VinylTrack),
+    synthChords:
+      Array.isArray(raw.synthChords) && raw.synthChords.length > 0
+        ? raw.synthChords
+        : DEFAULT_SYNTH_CHORDS,
+  };
+}
+
+function sanitizeCloudPayload(
+  patch: Partial<CloudUserData>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { updatedAt: Date.now() };
+  if (patch.userPlaylists !== undefined) {
+    out.userPlaylists = patch.userPlaylists.map((pl) => ({
+      id: pl.id,
+      name: pl.name,
+      createdAt: pl.createdAt,
+      tracks: (pl.tracks ?? []).map(sanitizeTrackForFirestore),
+    }));
+  }
+  if (patch.listeningHistory !== undefined) {
+    out.listeningHistory = patch.listeningHistory.map(sanitizeTrackForFirestore);
+  }
+  if (patch.spotifyRecentSearches !== undefined) {
+    out.spotifyRecentSearches = patch.spotifyRecentSearches.map(
+      sanitizeTrackForFirestore
+    );
+  }
+  if (patch.youtubeRecentSearches !== undefined) {
+    out.youtubeRecentSearches = patch.youtubeRecentSearches.map(
+      sanitizeTrackForFirestore
+    );
+  }
+  if (patch.spotifySession !== undefined) {
+    out.spotifySession = patch.spotifySession
+      ? JSON.parse(JSON.stringify(patch.spotifySession))
+      : null;
+  }
+  return out;
+}
+
+function restoreCloudData(raw: Record<string, unknown>): CloudUserData {
+  const data: CloudUserData = {
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : undefined,
+    spotifySession:
+      (raw.spotifySession as SpotifySessionSnapshot | null | undefined) ?? null,
+  };
+  if (Array.isArray(raw.userPlaylists)) {
+    data.userPlaylists = (raw.userPlaylists as UserPlaylist[]).map((pl) => ({
+      ...pl,
+      tracks: Array.isArray(pl.tracks)
+        ? pl.tracks.map(restoreTrackFromFirestore)
+        : [],
+    }));
+  }
+  if (Array.isArray(raw.listeningHistory)) {
+    data.listeningHistory = (raw.listeningHistory as Partial<VinylTrack>[]).map(
+      restoreTrackFromFirestore
+    );
+  }
+  if (Array.isArray(raw.spotifyRecentSearches)) {
+    data.spotifyRecentSearches = (
+      raw.spotifyRecentSearches as Partial<VinylTrack>[]
+    ).map(restoreTrackFromFirestore);
+  }
+  if (Array.isArray(raw.youtubeRecentSearches)) {
+    data.youtubeRecentSearches = (
+      raw.youtubeRecentSearches as Partial<VinylTrack>[]
+    ).map(restoreTrackFromFirestore);
+  }
+  return data;
 }
 
 export async function loadUserCloudData(
@@ -139,7 +220,7 @@ export async function loadUserCloudData(
   const ref = doc(fb.db, 'users', uid);
   const snap = await getDoc(ref);
   if (!snap.exists()) return null;
-  return snap.data() as CloudUserData;
+  return restoreCloudData(snap.data() as Record<string, unknown>);
 }
 
 export async function saveUserCloudData(
@@ -149,16 +230,14 @@ export async function saveUserCloudData(
   const fb = ensureFirebase();
   if (!fb) return;
   const ref = doc(fb.db, 'users', uid);
-  const payload = stripUndefined({
-    ...patch,
-    updatedAt: Date.now(),
-  });
+  const payload = sanitizeCloudPayload(patch);
   await setDoc(ref, payload, { merge: true });
 }
 
 export function subscribeUserCloudData(
   uid: string,
-  cb: (data: CloudUserData) => void
+  cb: (data: CloudUserData | null) => void,
+  onError?: (err: Error) => void
 ): () => void {
   const fb = ensureFirebase();
   if (!fb) return () => undefined;
@@ -166,12 +245,16 @@ export function subscribeUserCloudData(
   return onSnapshot(
     ref,
     (snap) => {
-      if (snap.exists() && !snap.metadata.hasPendingWrites) {
-        cb(snap.data() as CloudUserData);
+      if (snap.metadata.hasPendingWrites) return;
+      if (snap.exists()) {
+        cb(restoreCloudData(snap.data() as Record<string, unknown>));
+      } else {
+        cb(null);
       }
     },
-    () => {
-      // ignore snapshot permission/offline errors silently
+    (err) => {
+      console.error('[FirebaseSync] Snapshot error:', err);
+      onError?.(err);
     }
   );
 }

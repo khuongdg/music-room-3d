@@ -14,7 +14,6 @@ import { getTrackById } from '../../data/vinylTracks';
 import type { CameraPreset } from '../../types/room';
 import {
   isFirebaseConfigured,
-  loadUserCloudData,
   loginWithGoogle,
   logoutGoogle,
   saveUserCloudData,
@@ -25,6 +24,7 @@ import {
   exportSpotifySession,
   hasSpotifySession,
   importSpotifySession,
+  logoutSpotify,
   subscribeSpotifySessionChange,
 } from '../../utils/spotifyAuth';
 import { spotifyPlayer } from '../../utils/spotifyPlayer';
@@ -83,6 +83,7 @@ export function HUD() {
   const setCloudUser = useRoomStore((s) => s.setCloudUser);
   const setIsSyncingCloud = useRoomStore((s) => s.setIsSyncingCloud);
   const hydrateFromCloud = useRoomStore((s) => s.hydrateFromCloud);
+  const resetUserDataOnLogout = useRoomStore((s) => s.resetUserDataOnLogout);
   const setStatusMessage = useRoomStore((s) => s.setStatusMessage);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -109,45 +110,79 @@ export function HUD() {
       }
 
       setIsSyncingCloud(true);
-      void loadUserCloudData(user.uid)
-        .then((cloudData) => {
+      let handledInitialSnapshot = false;
+
+      // Single realtime Firestore listener (eliminates extra getDoc round-trip for faster sync)
+      unsubCloudDoc = subscribeUserCloudData(
+        user.uid,
+        (remoteData) => {
           const state = useRoomStore.getState();
-          if (cloudData) {
-            hydrateFromCloud(cloudData);
-            if (cloudData.spotifySession && !hasSpotifySession()) {
-              const restored = importSpotifySession(cloudData.spotifySession);
+
+          if (!handledInitialSnapshot) {
+            handledInitialSnapshot = true;
+            setIsSyncingCloud(false);
+
+            const cloudHasPlaylists = Boolean(
+              remoteData?.userPlaylists &&
+                (remoteData.userPlaylists.length > 1 ||
+                  (remoteData.userPlaylists[0]?.tracks.length ?? 0) > 0)
+            );
+            const cloudHasAnyData = Boolean(
+              remoteData &&
+                (cloudHasPlaylists ||
+                  (remoteData.listeningHistory?.length ?? 0) > 0 ||
+                  (remoteData.spotifyRecentSearches?.length ?? 0) > 0 ||
+                  (remoteData.youtubeRecentSearches?.length ?? 0) > 0 ||
+                  remoteData.spotifySession)
+            );
+
+            const localHasPlaylists =
+              state.userPlaylists.length > 1 ||
+              (state.userPlaylists[0]?.tracks.length ?? 0) > 0;
+            const localHasAnyData = Boolean(
+              localHasPlaylists ||
+                state.listeningHistory.length > 0 ||
+                state.spotifyRecentSearches.length > 0 ||
+                state.youtubeRecentSearches.length > 0 ||
+                exportSpotifySession()
+            );
+
+            if (!cloudHasAnyData && localHasAnyData) {
+              void saveUserCloudData(user.uid, {
+                userPlaylists: state.userPlaylists,
+                listeningHistory: state.listeningHistory,
+                spotifyRecentSearches: state.spotifyRecentSearches,
+                youtubeRecentSearches: state.youtubeRecentSearches,
+                spotifySession: exportSpotifySession(),
+              }).catch((err) => {
+                console.error('[FirebaseSync] Initial save failed:', err);
+              });
+              return;
+            }
+          }
+
+          if (remoteData) {
+            hydrateFromCloud(remoteData);
+            if (remoteData.spotifySession && !hasSpotifySession()) {
+              const restored = importSpotifySession(remoteData.spotifySession);
               if (restored) {
-                void spotifyPlayer.connect(state.volume);
+                void spotifyPlayer.connect(useRoomStore.getState().volume);
               }
             }
-          } else {
-            // First time logging in with Google -> seed cloud with current local data
-            void saveUserCloudData(user.uid, {
-              userPlaylists: state.userPlaylists,
-              listeningHistory: state.listeningHistory,
-              spotifyRecentSearches: state.spotifyRecentSearches,
-              youtubeRecentSearches: state.youtubeRecentSearches,
-              spotifySession: exportSpotifySession(),
-            });
           }
-        })
-        .catch(() => undefined)
-        .finally(() => setIsSyncingCloud(false));
-
-      unsubCloudDoc = subscribeUserCloudData(user.uid, (remoteData) => {
-        hydrateFromCloud(remoteData);
-        if (remoteData.spotifySession && !hasSpotifySession()) {
-          const restored = importSpotifySession(remoteData.spotifySession);
-          if (restored) {
-            void spotifyPlayer.connect(useRoomStore.getState().volume);
-          }
+        },
+        (err) => {
+          setIsSyncingCloud(false);
+          setFirebaseNotice(`Lỗi đồng bộ Firestore: ${err.message}`);
         }
-      });
+      );
 
       unsubSpotifySync = subscribeSpotifySessionChange(() => {
         void saveUserCloudData(user.uid, {
           spotifySession: exportSpotifySession(),
-        }).catch(() => undefined);
+        }).catch((err) => {
+          console.error('[FirebaseSync] Spotify session save failed:', err);
+        });
       });
     });
 
@@ -185,7 +220,10 @@ export function HUD() {
 
   const handleGoogleLogout = async () => {
     await logoutGoogle();
-    setStatusMessage('Đã đăng xuất tài khoản Google.');
+    spotifyPlayer.disconnect();
+    logoutSpotify();
+    resetUserDataOnLogout();
+    setStatusMessage('Đã đăng xuất tài khoản Google và xoá dữ liệu phiên khỏi máy.');
   };
 
   const mountedTrack = getTrackById(mountedTrackId, customTracks);
@@ -225,9 +263,8 @@ export function HUD() {
         <div className="pointer-events-auto rounded-2xl border border-amber-200/15 bg-[#201814]/80 px-3 py-2 backdrop-blur-md sm:px-4 sm:py-2.5">
           <div className="flex items-center gap-2 sm:gap-2.5">
             <Disc3
-              className={`h-4 w-4 text-amber-400 sm:h-5 sm:w-5 ${
-                turntablePhase === 'playing' ? 'animate-spin' : ''
-              }`}
+              className={`h-4 w-4 text-amber-400 sm:h-5 sm:w-5 ${turntablePhase === 'playing' ? 'animate-spin' : ''
+                }`}
               style={{ animationDuration: '3.2s' }}
             />
             <h1 className="text-xs font-semibold tracking-wide text-amber-100 sm:text-base">
@@ -251,9 +288,8 @@ export function HUD() {
           </button>
 
           <div
-            className={`${
-              mobileMenuOpen ? 'flex' : 'hidden'
-            } flex-col items-stretch gap-1.5 rounded-2xl border border-amber-200/15 bg-[#201814]/85 p-2 backdrop-blur-md sm:flex`}
+            className={`${mobileMenuOpen ? 'flex' : 'hidden'
+              } flex-col items-stretch gap-1.5 rounded-2xl border border-amber-200/15 bg-[#201814]/85 p-2 backdrop-blur-md sm:flex`}
           >
             <button
               onClick={() => {
@@ -272,11 +308,10 @@ export function HUD() {
                   setCameraPreset(btn.id);
                   setMobileMenuOpen(false);
                 }}
-                className={`cursor-pointer rounded-xl px-3 py-1.5 text-center text-xs font-medium transition ${
-                  cameraPreset === btn.id
-                    ? 'bg-amber-500/30 text-amber-100'
-                    : 'text-amber-100/70 hover:bg-amber-100/10 hover:text-amber-50'
-                }`}
+                className={`cursor-pointer rounded-xl px-3 py-1.5 text-center text-xs font-medium transition ${cameraPreset === btn.id
+                  ? 'bg-amber-500/30 text-amber-100'
+                  : 'text-amber-100/70 hover:bg-amber-100/10 hover:text-amber-50'
+                  }`}
               >
                 {btn.label}
               </button>
@@ -286,33 +321,30 @@ export function HUD() {
               <button
                 onClick={toggleLamp}
                 title="Bật/tắt đèn cây đứng"
-                className={`cursor-pointer rounded-xl p-1.5 transition ${
-                  lampOn
-                    ? 'bg-amber-400/25 text-amber-300'
-                    : 'text-amber-100/50 hover:bg-amber-100/10'
-                }`}
+                className={`cursor-pointer rounded-xl p-1.5 transition ${lampOn
+                  ? 'bg-amber-400/25 text-amber-300'
+                  : 'text-amber-100/50 hover:bg-amber-100/10'
+                  }`}
               >
                 <Lamp className="h-4 w-4" />
               </button>
               <button
                 onClick={toggleStringLights}
                 title="Bật/tắt dây đèn LED"
-                className={`cursor-pointer rounded-xl p-1.5 transition ${
-                  stringLightsOn
-                    ? 'bg-amber-400/25 text-amber-300'
-                    : 'text-amber-100/50 hover:bg-amber-100/10'
-                }`}
+                className={`cursor-pointer rounded-xl p-1.5 transition ${stringLightsOn
+                  ? 'bg-amber-400/25 text-amber-300'
+                  : 'text-amber-100/50 hover:bg-amber-100/10'
+                  }`}
               >
                 <Sun className="h-4 w-4" />
               </button>
               <button
                 onClick={toggleWallLight}
                 title="Bật/tắt đèn gắn tường"
-                className={`cursor-pointer rounded-xl p-1.5 transition ${
-                  wallLightOn
-                    ? 'bg-amber-400/25 text-amber-300'
-                    : 'text-amber-100/50 hover:bg-amber-100/10'
-                }`}
+                className={`cursor-pointer rounded-xl p-1.5 transition ${wallLightOn
+                  ? 'bg-amber-400/25 text-amber-300'
+                  : 'text-amber-100/50 hover:bg-amber-100/10'
+                  }`}
               >
                 <Lightbulb className="h-4 w-4" />
               </button>
@@ -322,9 +354,8 @@ export function HUD() {
               <div className="flex items-center justify-between gap-1.5 rounded-xl bg-white/5 px-2 py-1.5">
                 <div
                   className="flex min-w-0 items-center gap-1.5"
-                  title={`${cloudUser.displayName ?? ''} (${cloudUser.email ?? ''}) — ${
-                    isSyncingCloud ? 'Đang đồng bộ...' : 'Đã đồng bộ'
-                  }`}
+                  title={`${cloudUser.displayName ?? ''} (${cloudUser.email ?? ''}) — ${isSyncingCloud ? 'Đang đồng bộ...' : 'Đã đồng bộ'
+                    }`}
                 >
                   {cloudUser.photoURL ? (
                     <img
@@ -423,9 +454,8 @@ export function HUD() {
       {/* Subtle camera shutter flash feedback */}
       <div
         aria-hidden="true"
-        className={`pointer-events-none fixed inset-0 z-40 bg-amber-50 transition-opacity duration-150 ${
-          flashActive ? 'opacity-45' : 'opacity-0'
-        }`}
+        className={`pointer-events-none fixed inset-0 z-40 bg-amber-50 transition-opacity duration-150 ${flashActive ? 'opacity-45' : 'opacity-0'
+          }`}
       />
 
       {/* Vinyl Picker & Spotify Search Modal */}

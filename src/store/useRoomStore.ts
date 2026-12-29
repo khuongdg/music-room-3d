@@ -70,8 +70,10 @@ function scheduleCloudSync(
   if (cloudSaveTimer !== null) window.clearTimeout(cloudSaveTimer);
   cloudSaveTimer = window.setTimeout(() => {
     cloudSaveTimer = null;
-    void saveUserCloudData(uid, getSnapshot()).catch(() => undefined);
-  }, 450);
+    void saveUserCloudData(uid, getSnapshot()).catch((err) => {
+      console.error('[FirebaseSync] Save failed:', err);
+    });
+  }, 150);
 }
 
 function loadListeningHistory(): VinylTrack[] {
@@ -149,13 +151,13 @@ function saveUserPlaylists(playlists: UserPlaylist[]) {
 
 export interface QueuedInteraction {
   type:
-    | 'pickup_vinyl'
-    | 'place_vinyl'
-    | 'open_turntable'
-    | 'sit_sofa'
-    | 'sit_chair'
-    | 'toggle_lamp'
-    | 'enter_dance_pad';
+  | 'pickup_vinyl'
+  | 'place_vinyl'
+  | 'open_turntable'
+  | 'sit_sofa'
+  | 'sit_chair'
+  | 'toggle_lamp'
+  | 'enter_dance_pad';
   targetPosition: Vec3;
   seatPosition?: Vec3;
   lookAtPosition?: Vec3;
@@ -250,6 +252,7 @@ interface RoomState {
   setCloudUser: (user: CloudUser | null) => void;
   setIsSyncingCloud: (syncing: boolean) => void;
   hydrateFromCloud: (data: CloudUserData) => void;
+  resetUserDataOnLogout: () => void;
   playNextTrack: () => void;
   playPrevTrack: () => void;
   requestSitSofa: (sofaStandPos: Vec3, lookAtPos: Vec3, seatPos?: Vec3) => void;
@@ -684,17 +687,17 @@ export const useRoomStore = create<RoomState>((set, get) => ({
         );
         nextPlaylists = hasFav
           ? data.userPlaylists.map((p) =>
-              p.id === FAVORITE_PLAYLIST_ID ? { ...p, name: 'My Favorite' } : p
-            )
+            p.id === FAVORITE_PLAYLIST_ID ? { ...p, name: 'My Favorite' } : p
+          )
           : [
-              {
-                id: FAVORITE_PLAYLIST_ID,
-                name: 'My Favorite',
-                tracks: [],
-                createdAt: Date.now(),
-              },
-              ...data.userPlaylists,
-            ];
+            {
+              id: FAVORITE_PLAYLIST_ID,
+              name: 'My Favorite',
+              tracks: [],
+              createdAt: Date.now(),
+            },
+            ...data.userPlaylists,
+          ];
         saveUserPlaylists(nextPlaylists);
       }
 
@@ -725,6 +728,37 @@ export const useRoomStore = create<RoomState>((set, get) => ({
         spotifyRecentSearches: nextRecent,
         youtubeRecentSearches: nextYoutubeRecent,
       };
+    });
+  },
+
+  resetUserDataOnLogout: () => {
+    if (cloudSaveTimer !== null) {
+      window.clearTimeout(cloudSaveTimer);
+      cloudSaveTimer = null;
+    }
+    const defaultPlaylists: UserPlaylist[] = [
+      {
+        id: FAVORITE_PLAYLIST_ID,
+        name: 'My Favorite',
+        tracks: [],
+        createdAt: Date.now(),
+      },
+    ];
+    try {
+      localStorage.removeItem(USER_PLAYLISTS_STORAGE_KEY);
+      localStorage.removeItem(LISTENING_HISTORY_STORAGE_KEY);
+      localStorage.removeItem(SPOTIFY_RECENT_SEARCHES_KEY);
+      localStorage.removeItem(YOUTUBE_RECENT_SEARCHES_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    set({
+      userPlaylists: defaultPlaylists,
+      listeningHistory: [],
+      spotifyRecentSearches: [],
+      youtubeRecentSearches: [],
+      cloudUser: null,
+      isSyncingCloud: false,
     });
   },
 
