@@ -31,6 +31,7 @@ import { spotifyPlayer } from '../../utils/spotifyPlayer';
 import { VinylPickerModal } from './VinylPickerModal';
 import { LyricsPanel } from './LyricsPanel';
 import { NowPlayingBar } from './NowPlayingBar';
+import { navigateApp } from '../../App';
 
 function GoogleIcon({ className }: { className?: string }) {
   return (
@@ -417,6 +418,11 @@ export function HUD() {
             <div className="flex items-center justify-center gap-2 pt-0.5 text-[10px] text-amber-100/45">
               <a
                 href="/privacy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setMobileMenuOpen(false);
+                  navigateApp('/privacy');
+                }}
                 className="transition hover:text-amber-200 hover:underline"
               >
                 Privacy
@@ -424,6 +430,11 @@ export function HUD() {
               <span>·</span>
               <a
                 href="/terms"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setMobileMenuOpen(false);
+                  navigateApp('/terms');
+                }}
                 className="transition hover:text-amber-200 hover:underline"
               >
                 Terms

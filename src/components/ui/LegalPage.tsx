@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { navigateApp } from '../../App';
 
 interface LegalPageProps {
   page: 'privacy' | 'terms';
@@ -10,11 +11,15 @@ export function LegalPage({ page }: LegalPageProps) {
   const isVi = lang === 'vi';
 
   return (
-    <div className="fixed inset-0 flex flex-col overflow-hidden bg-[radial-gradient(circle_at_top,#231914_0%,#0b0c16_65%)] px-4 py-6 text-[#f5e9d7] sm:px-5 sm:py-8">
+    <div className="fixed inset-0 z-50 flex touch-auto flex-col overflow-hidden bg-[radial-gradient(circle_at_top,#231914_0%,#0b0c16_65%)] px-4 py-6 text-[#f5e9d7] sm:px-5 sm:py-8">
       <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">
         <div className="mb-5 flex shrink-0 flex-wrap items-center justify-between gap-3">
           <a
             href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              navigateApp('/');
+            }}
             className="inline-flex items-center gap-2 rounded-xl border border-amber-400/25 bg-[#201814]/85 px-3.5 py-2 text-sm font-semibold text-amber-400 transition hover:bg-amber-400/15"
           >
             {isVi
@@ -24,6 +29,10 @@ export function LegalPage({ page }: LegalPageProps) {
           <div className="flex items-center gap-3 text-xs sm:gap-4">
             <a
               href="/privacy"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateApp('/privacy');
+              }}
               className={`transition hover:text-amber-200 hover:underline ${
                 isPrivacy ? 'font-semibold text-amber-300' : 'text-amber-100/70'
               }`}
@@ -32,6 +41,10 @@ export function LegalPage({ page }: LegalPageProps) {
             </a>
             <a
               href="/terms"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateApp('/terms');
+              }}
               className={`transition hover:text-amber-200 hover:underline ${
                 !isPrivacy ? 'font-semibold text-amber-300' : 'text-amber-100/70'
               }`}
@@ -469,7 +482,14 @@ export function LegalPage({ page }: LegalPageProps) {
               </h2>
               <p className="text-sm leading-relaxed text-amber-50/85">
                 Việc sử dụng Ứng dụng cũng tuân theo{' '}
-                <a href="/privacy" className="text-amber-400 underline">
+                <a
+                  href="/privacy"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateApp('/privacy');
+                  }}
+                  className="text-amber-400 underline"
+                >
                   Chính sách bảo mật
                 </a>{' '}
                 của chúng tôi và{' '}
@@ -571,7 +591,14 @@ export function LegalPage({ page }: LegalPageProps) {
               </h2>
               <p className="text-sm leading-relaxed text-amber-50/85">
                 Your use of the Application is also governed by our{' '}
-                <a href="/privacy" className="text-amber-400 underline">
+                <a
+                  href="/privacy"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateApp('/privacy');
+                  }}
+                  className="text-amber-400 underline"
+                >
                   Privacy Policy
                 </a>{' '}
                 and the{' '}

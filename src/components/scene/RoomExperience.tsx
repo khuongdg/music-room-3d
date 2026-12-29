@@ -5,6 +5,7 @@ import { useRoomStore } from '../../store/useRoomStore';
 import { getTrackById } from '../../data/vinylTracks';
 import { vinylAudio } from '../../utils/vinylAudio';
 import { spotifyPlayer } from '../../utils/spotifyPlayer';
+import { hasSpotifySession } from '../../utils/spotifyAuth';
 import { youtubePlayer } from '../../utils/youtubePlayer';
 import { CameraRig } from './CameraRig';
 import { CharacterController } from './CharacterController';
@@ -213,7 +214,9 @@ export function RoomExperience() {
     if (turntablePhase === 'playing') {
       const track = getTrackById(mountedTrackId, store.customTracks);
       if (track) {
+        const resumeSec = store.resumePositionSec;
         if (track.youtubeVideoId) {
+          store.consumeResumePositionSec();
           lastSpotifyUriRef.current = null;
           void spotifyPlayer.pause();
           vinylAudio.startCrackleOnly(store.volume, store.isMuted);
@@ -224,6 +227,11 @@ export function RoomExperience() {
           } else {
             void youtubePlayer
               .playVideo(track.youtubeVideoId, store.volume, store.isMuted)
+              .then(() => {
+                if (resumeSec > 1) {
+                  window.setTimeout(() => youtubePlayer.seek(resumeSec), 650);
+                }
+              })
               .catch((err) => {
                 useRoomStore
                   .getState()
@@ -242,33 +250,48 @@ export function RoomExperience() {
             spotifyPlayer.getCurrentTrackUri() === track.spotifyUri;
           const action = isResumingSame
             ? spotifyPlayer.resume()
-            : spotifyPlayer.playUri(track.spotifyUri);
+            : spotifyPlayer.playUri(
+                track.spotifyUri,
+                resumeSec > 1 ? resumeSec * 1000 : 0
+              );
           void action
             .then(() => {
               if (!cancelled) {
+                useRoomStore.getState().consumeResumePositionSec();
                 lastSpotifyUriRef.current = track.spotifyUri ?? null;
               }
             })
             .catch((err) => {
               if (cancelled) return;
+              console.warn('[Spotify] Playback failed:', err);
               lastSpotifyUriRef.current = null;
               vinylAudio.stop();
               const msg =
                 err instanceof Error
                   ? err.message
-                  : 'Phiên Spotify bị lỗi hoặc ngắt kết nối. Vui lòng đăng nhập lại.';
-              spotifyPlayer.forceResetAuth(msg);
-              useRoomStore.getState().requireSpotifyRelogin(msg);
+                  : 'Không thể kết nối Spotify Player.';
+              if (!hasSpotifySession()) {
+                spotifyPlayer.forceResetAuth(msg);
+                useRoomStore.getState().requireSpotifyRelogin(msg);
+              } else {
+                const st = useRoomStore.getState();
+                st.setTurntablePhase('paused');
+                st.setStatusMessage(msg);
+              }
             });
           return () => {
             cancelled = true;
           };
         } else {
+          store.consumeResumePositionSec();
           lastSpotifyUriRef.current = null;
           lastYoutubeIdRef.current = null;
           youtubePlayer.stop();
           void spotifyPlayer.pause();
           vinylAudio.playTrack(track, store.volume, store.isMuted);
+          if (resumeSec > 1) {
+            vinylAudio.seek(resumeSec);
+          }
         }
       }
       return;

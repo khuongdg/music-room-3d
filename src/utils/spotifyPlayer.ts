@@ -1,5 +1,5 @@
 import type { VinylTrack } from '../types/room';
-import { getValidSpotifyToken, logoutSpotify } from './spotifyAuth';
+import { getValidSpotifyToken, logoutSpotify, refreshSpotifyToken } from './spotifyAuth';
 
 interface SpotifyPlayerInstance {
   connect(): Promise<boolean>;
@@ -137,9 +137,21 @@ class SpotifyPlaybackService {
     return this.sdkLoadPromise;
   }
 
+  private unloadBound = false;
+  private bindUnloadDisconnect() {
+    if (this.unloadBound || typeof window === 'undefined') return;
+    this.unloadBound = true;
+    window.addEventListener('pagehide', () => {
+      this.player?.disconnect();
+    });
+  }
+
   public async connect(initialVolume = 0.7): Promise<boolean> {
     if (this.player && this.status === 'ready' && this.deviceId) return true;
     if (this.connectPromise) return this.connectPromise;
+    if (this.player && this.status === 'connecting') {
+      return this.waitForReady(8000);
+    }
 
     const token = await getValidSpotifyToken();
     if (!token) {
@@ -153,6 +165,7 @@ class SpotifyPlaybackService {
       this.deviceId = null;
     }
 
+    this.bindUnloadDisconnect();
     this.setStatus('connecting');
     this.connectPromise = (async () => {
       try {
@@ -226,8 +239,8 @@ class SpotifyPlaybackService {
           }
         });
 
-        const ok = await player.connect();
         this.player = player;
+        const ok = await player.connect();
         if (!ok) {
           this.setStatus('error', 'Không thể kết nối Spotify Web Playback SDK.');
         }
@@ -345,10 +358,46 @@ class SpotifyPlaybackService {
     }
   }
 
+  private async resolveActiveDeviceId(
+    token: string,
+    preferredId: string
+  ): Promise<string> {
+    try {
+      const res = await fetch('https://api.spotify.com/v1/me/player/devices', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return preferredId;
+      const data = (await res.json()) as {
+        devices?: { id: string; name: string; is_active: boolean }[];
+      };
+      const devices = data.devices ?? [];
+      const exact = devices.find((d) => d.id === preferredId);
+      if (exact) return exact.id;
+      const byName = devices.find((d) => d.name === 'Cozy Vinyl Music Room 3D');
+      if (byName?.id) return byName.id;
+      console.warn('[Spotify] Available devices:', devices);
+    } catch {
+      // ignore devices lookup errors
+    }
+    return preferredId;
+  }
+
+  private async transferPlayback(token: string, deviceId: string): Promise<void> {
+    await fetch('https://api.spotify.com/v1/me/player', {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ device_ids: [deviceId], play: false }),
+    }).catch(() => undefined);
+  }
+
   private async sendPlayRequest(
     token: string,
     deviceId: string,
-    uri: string
+    uri: string,
+    positionMs = 0
   ): Promise<Response> {
     return fetch(
       `https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(deviceId)}`,
@@ -358,12 +407,15 @@ class SpotifyPlaybackService {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ uris: [uri] }),
+        body: JSON.stringify({
+          uris: [uri],
+          ...(positionMs > 0 ? { position_ms: Math.floor(positionMs) } : {}),
+        }),
       }
     );
   }
 
-  public async playUri(uri: string): Promise<void> {
+  public async playUri(uri: string, positionMs = 0): Promise<void> {
     const token = await getValidSpotifyToken();
     if (!token) {
       this.forceResetAuth('Phiên Spotify đã hết hạn.');
@@ -371,51 +423,97 @@ class SpotifyPlaybackService {
     }
 
     if (this.status === 'premium_required') {
-      this.forceResetAuth('Cần tài khoản Spotify Premium.');
-      throw new Error('Cần tài khoản Spotify Premium để phát nhạc. Vui lòng đăng nhập lại.');
+      throw new Error('Tài khoản cần có Spotify Premium để phát full bài.');
     }
 
-    // If SDK is not ready yet (e.g. just returned to the page), try reconnecting once
+    // If SDK is not ready yet (e.g. just reloaded the page), wait for it to connect
     if (!this.deviceId || this.status !== 'ready') {
       await this.connect();
-      const becameReady = await this.waitForReady(4500);
+      const becameReady = await this.waitForReady(8000);
       if (!becameReady || !this.deviceId) {
-        this.forceResetAuth('Phiên Spotify bị ngắt kết nối.');
-        throw new Error('Phiên Spotify bị ngắt kết nối. Vui lòng đăng nhập lại.');
+        throw new Error('Spotify Player đang kết nối, vui lòng bấm Phát lại sau giây lát.');
       }
     }
 
     this.activate();
 
-    let res = await this.sendPlayRequest(token, this.deviceId, uri);
+    let res = await this.sendPlayRequest(token, this.deviceId, uri, positionMs);
 
-    // If Spotify reports 404 Device not found (stale tab/device), reconnect SDK once and retry
+    // If token was rejected with 401, force-refresh once and retry
+    if (res.status === 401) {
+      const refreshed = await refreshSpotifyToken();
+      if (refreshed && this.deviceId) {
+        this.activate();
+        res = await this.sendPlayRequest(refreshed, this.deviceId, uri, positionMs);
+      }
+    }
+
+    // Spotify Connect can take a moment after SDK 'ready' to register a fresh device_id (404).
+    // Check /me/player/devices, transfer playback to this device, and retry before reconnecting.
+    if (res.status === 404 && this.deviceId) {
+      for (const delayMs of [500, 1200]) {
+        const retryToken = await getValidSpotifyToken();
+        if (!retryToken || !this.deviceId) break;
+        const resolvedId = await this.resolveActiveDeviceId(
+          retryToken,
+          this.deviceId
+        );
+        this.deviceId = resolvedId;
+        await this.transferPlayback(retryToken, resolvedId);
+        await new Promise((r) => window.setTimeout(r, delayMs));
+        this.activate();
+        res = await this.sendPlayRequest(retryToken, resolvedId, uri, positionMs);
+        if (res.status !== 404) break;
+      }
+    }
+
     if (res.status === 404) {
       this.disconnect();
       await this.connect();
-      const reconnected = await this.waitForReady(4500);
+      const reconnected = await this.waitForReady(8000);
       const freshToken = await getValidSpotifyToken();
       if (reconnected && this.deviceId && freshToken) {
+        await this.transferPlayback(freshToken, this.deviceId);
+        await new Promise((r) => window.setTimeout(r, 600));
         this.activate();
-        res = await this.sendPlayRequest(freshToken, this.deviceId, uri);
+        res = await this.sendPlayRequest(freshToken, this.deviceId, uri, positionMs);
+      }
+    }
+
+    if (res.status === 400 && positionMs > 0) {
+      const retryToken = await getValidSpotifyToken();
+      if (retryToken && this.deviceId) {
+        this.activate();
+        res = await this.sendPlayRequest(retryToken, this.deviceId, uri, 0);
       }
     }
 
     if (res.ok || res.status === 204) {
       this.currentTrackUri = uri;
-      this.lastPositionMs = 0;
+      this.lastPositionMs = Math.max(0, positionMs);
       this.lastPositionAt = Date.now();
       this.isPlaybackPaused = false;
       return;
     }
 
-    if (res.status === 403) {
-      this.forceResetAuth('Cần tài khoản Spotify Premium.');
-      throw new Error('Cần tài khoản Spotify Premium để phát nhạc. Vui lòng đăng nhập lại.');
+    if (res.status === 401) {
+      this.forceResetAuth('Phiên Spotify đã hết hạn.');
+      throw new Error('Phiên Spotify đã hết hạn. Vui lòng đăng nhập lại.');
     }
 
-    this.forceResetAuth('Phiên Spotify đã hết hạn hoặc bị ngắt kết nối.');
-    throw new Error('Phiên Spotify đã hết hạn hoặc bị ngắt kết nối. Vui lòng đăng nhập lại.');
+    let detail = '';
+    try {
+      const errJson = (await res.json()) as { error?: { message?: string } };
+      if (errJson?.error?.message) detail = `: ${errJson.error.message}`;
+    } catch {
+      // ignore parse errors
+    }
+
+    if (res.status === 403) {
+      throw new Error(`Spotify từ chối phát (403${detail}).`);
+    }
+
+    throw new Error(`Không thể phát bài trên Spotify (${res.status}${detail}).`);
   }
 
   public async pause(): Promise<void> {
@@ -426,8 +524,7 @@ class SpotifyPlaybackService {
 
   public async resume(): Promise<void> {
     if (!this.player || this.status !== 'ready' || !this.deviceId) {
-      this.forceResetAuth('Phiên Spotify bị ngắt kết nối.');
-      throw new Error('Phiên Spotify bị ngắt kết nối. Vui lòng đăng nhập lại.');
+      throw new Error('Spotify Player đang kết nối lại, vui lòng bấm Phát lại.');
     }
     await this.player.resume();
   }

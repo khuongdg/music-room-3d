@@ -19,9 +19,78 @@ const USER_PLAYLISTS_STORAGE_KEY = 'vinyl_room_user_playlists_v1';
 const LISTENING_HISTORY_STORAGE_KEY = 'vinyl_room_listening_history_v1';
 const SPOTIFY_RECENT_SEARCHES_KEY = 'vinyl_room_spotify_recent_searches_v1';
 const YOUTUBE_RECENT_SEARCHES_KEY = 'vinyl_room_youtube_recent_searches_v1';
+const ACTIVE_PLAYBACK_STORAGE_KEY = 'vinyl_room_active_playback_v1';
 const MAX_LISTENING_HISTORY = 50;
 const MAX_RECENT_SEARCHES = 15;
 export const FAVORITE_PLAYLIST_ID = 'favorites';
+
+interface SavedActivePlayback {
+  mountedTrackId: string;
+  playlist: VinylTrack[];
+  customTracks: Record<string, VinylTrack>;
+  positionSec: number;
+}
+
+function loadActivePlayback(): SavedActivePlayback | null {
+  try {
+    const raw = localStorage.getItem(ACTIVE_PLAYBACK_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedActivePlayback;
+    if (!parsed?.mountedTrackId) return null;
+    return {
+      mountedTrackId: parsed.mountedTrackId,
+      playlist: Array.isArray(parsed.playlist) ? parsed.playlist : VINYL_TRACKS,
+      customTracks:
+        parsed.customTracks && typeof parsed.customTracks === 'object'
+          ? parsed.customTracks
+          : {},
+      positionSec:
+        typeof parsed.positionSec === 'number' && parsed.positionSec > 0
+          ? parsed.positionSec
+          : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveActivePlaybackPosition(positionSec: number) {
+  try {
+    const raw = localStorage.getItem(ACTIVE_PLAYBACK_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as SavedActivePlayback;
+    if (!parsed?.mountedTrackId) return;
+    parsed.positionSec = Math.max(0, Math.floor(positionSec));
+    localStorage.setItem(ACTIVE_PLAYBACK_STORAGE_KEY, JSON.stringify(parsed));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function persistActivePlayback(
+  mountedTrackId: string | null,
+  playlist: VinylTrack[],
+  customTracks: Record<string, VinylTrack>,
+  positionSec = 0
+) {
+  try {
+    if (!mountedTrackId) {
+      localStorage.removeItem(ACTIVE_PLAYBACK_STORAGE_KEY);
+      return;
+    }
+    const payload: SavedActivePlayback = {
+      mountedTrackId,
+      playlist,
+      customTracks,
+      positionSec: Math.max(0, Math.floor(positionSec)),
+    };
+    localStorage.setItem(ACTIVE_PLAYBACK_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore quota/storage errors
+  }
+}
+
+const INITIAL_PLAYBACK = loadActivePlayback();
 
 function loadSpotifyRecentSearches(): VinylTrack[] {
   try {
@@ -220,6 +289,7 @@ interface RoomState {
   isSyncingCloud: boolean;
   heldTrackId: string | null;
   mountedTrackId: string | null;
+  resumePositionSec: number;
   turntablePhase: TurntablePhase;
   isVinylModalOpen: boolean;
   vinylModalTab: 'public' | 'spotify' | 'playlist' | 'history';
@@ -231,6 +301,7 @@ interface RoomState {
 
   setHeldTrackId: (id: string | null) => void;
   setMountedTrackId: (id: string | null) => void;
+  consumeResumePositionSec: () => number;
   setTurntablePhase: (phase: TurntablePhase) => void;
   setVinylModalOpen: (open: boolean) => void;
   setVinylModalTab: (tab: 'public' | 'spotify' | 'playlist' | 'history') => void;
@@ -366,8 +437,8 @@ export const useRoomStore = create<RoomState>((set, get) => ({
   clearQueuedInteraction: () =>
     set({ queuedInteraction: null, characterTarget: null }),
 
-  customTracks: {},
-  playlist: VINYL_TRACKS,
+  customTracks: INITIAL_PLAYBACK?.customTracks ?? {},
+  playlist: INITIAL_PLAYBACK?.playlist ?? VINYL_TRACKS,
   userPlaylists: loadUserPlaylists(),
   listeningHistory: loadListeningHistory(),
   spotifyRecentSearches: loadSpotifyRecentSearches(),
@@ -375,8 +446,9 @@ export const useRoomStore = create<RoomState>((set, get) => ({
   cloudUser: null,
   isSyncingCloud: false,
   heldTrackId: null,
-  mountedTrackId: null,
-  turntablePhase: 'idle',
+  mountedTrackId: INITIAL_PLAYBACK?.mountedTrackId ?? null,
+  resumePositionSec: INITIAL_PLAYBACK?.positionSec ?? 0,
+  turntablePhase: INITIAL_PLAYBACK ? 'paused' : 'idle',
   isVinylModalOpen: false,
   vinylModalTab: 'public',
   spotifyAuthNotice: null,
@@ -386,15 +458,26 @@ export const useRoomStore = create<RoomState>((set, get) => ({
   repeatMode: 'off',
 
   setHeldTrackId: (id) => set({ heldTrackId: id }),
-  setMountedTrackId: (id) => set({ mountedTrackId: id }),
+  setMountedTrackId: (id) =>
+    set((s) => {
+      persistActivePlayback(id, s.playlist, s.customTracks, 0);
+      return { mountedTrackId: id, resumePositionSec: 0 };
+    }),
+  consumeResumePositionSec: () => {
+    const sec = get().resumePositionSec;
+    if (sec > 0) set({ resumePositionSec: 0 });
+    return sec;
+  },
   setTurntablePhase: (phase) => set({ turntablePhase: phase }),
   setVinylModalOpen: (isVinylModalOpen) => set({ isVinylModalOpen }),
   setVinylModalTab: (vinylModalTab) => set({ vinylModalTab }),
   setSpotifyAuthNotice: (spotifyAuthNotice) => set({ spotifyAuthNotice }),
-  requireSpotifyRelogin: (message) =>
+  requireSpotifyRelogin: (message) => {
+    persistActivePlayback(null, VINYL_TRACKS, {});
     set({
       mountedTrackId: null,
       heldTrackId: null,
+      resumePositionSec: 0,
       turntablePhase: 'idle',
       characterAction: 'idle',
       vinylModalTab: 'spotify',
@@ -404,7 +487,8 @@ export const useRoomStore = create<RoomState>((set, get) => ({
         'Phiên Spotify đã hết hạn hoặc bị ngắt kết nối. Vui lòng đăng nhập lại.',
       statusMessage:
         message ?? 'Phiên Spotify hết hạn hoặc bị lỗi. Vui lòng đăng nhập lại.',
-    }),
+    });
+  },
   setVolume: (volume) => set({ volume }),
   toggleMute: () => set((s) => ({ isMuted: !s.isMuted })),
   toggleShuffle: () =>
@@ -759,8 +843,10 @@ export const useRoomStore = create<RoomState>((set, get) => ({
     set((s) => {
       const nextHistory = appendListeningHistory(s.listeningHistory, nextTrack);
       scheduleCloudSync(s.cloudUser?.uid, get);
+      persistActivePlayback(nextTrack.id, s.playlist, s.customTracks, 0);
       return {
         mountedTrackId: nextTrack.id,
+        resumePositionSec: 0,
         turntablePhase: 'playing',
         listeningHistory: nextHistory,
         statusMessage: `Đang phát: ${nextTrack.title} — ${nextTrack.artist}`,
@@ -784,8 +870,10 @@ export const useRoomStore = create<RoomState>((set, get) => ({
     set((s) => {
       const nextHistory = appendListeningHistory(s.listeningHistory, prevTrack);
       scheduleCloudSync(s.cloudUser?.uid, get);
+      persistActivePlayback(prevTrack.id, s.playlist, s.customTracks, 0);
       return {
         mountedTrackId: prevTrack.id,
+        resumePositionSec: 0,
         turntablePhase: 'playing',
         listeningHistory: nextHistory,
         statusMessage: `Đang phát: ${prevTrack.title} — ${prevTrack.artist}`,

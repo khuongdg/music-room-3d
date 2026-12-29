@@ -210,16 +210,9 @@ export async function handleSpotifyCallback(): Promise<{
 }
 
 /**
- * Returns a valid Spotify access token, automatically refreshing if expired.
+ * Forces a Spotify access token refresh using the stored refresh_token.
  */
-export async function getValidSpotifyToken(): Promise<string | null> {
-  const token = localStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN);
-  const expiresAt = Number(localStorage.getItem(STORAGE_KEYS.EXPIRES_AT) ?? '0');
-
-  if (token && Date.now() < expiresAt) {
-    return token;
-  }
-
+export async function refreshSpotifyToken(): Promise<string | null> {
   const refreshToken = localStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
   const clientId = getSpotifyClientId();
   if (!refreshToken || !clientId) {
@@ -247,6 +240,20 @@ export async function getValidSpotifyToken(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Returns a valid Spotify access token, automatically refreshing if expired.
+ */
+export async function getValidSpotifyToken(): Promise<string | null> {
+  const token = localStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN);
+  const expiresAt = Number(localStorage.getItem(STORAGE_KEYS.EXPIRES_AT) ?? '0');
+
+  if (token && Date.now() < expiresAt) {
+    return token;
+  }
+
+  return refreshSpotifyToken();
 }
 
 export function hasSpotifySession(): boolean {

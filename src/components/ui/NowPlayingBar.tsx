@@ -18,7 +18,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { FAVORITE_PLAYLIST_ID, useRoomStore } from '../../store/useRoomStore';
+import { FAVORITE_PLAYLIST_ID, saveActivePlaybackPosition, useRoomStore } from '../../store/useRoomStore';
 import { getTrackById } from '../../data/vinylTracks';
 import { spotifyPlayer } from '../../utils/spotifyPlayer';
 import { youtubePlayer } from '../../utils/youtubePlayer';
@@ -112,6 +112,7 @@ export function NowPlayingBar({
   const toggleMute = useRoomStore((s) => s.toggleMute);
   const isShuffle = useRoomStore((s) => s.isShuffle);
   const repeatMode = useRoomStore((s) => s.repeatMode);
+  const resumePositionSec = useRoomStore((s) => s.resumePositionSec);
   const toggleShuffle = useRoomStore((s) => s.toggleShuffle);
   const toggleRepeatMode = useRoomStore((s) => s.toggleRepeatMode);
   const userPlaylists = useRoomStore((s) => s.userPlaylists);
@@ -159,31 +160,48 @@ export function NowPlayingBar({
         const dur =
           spotifyPlayer.getDurationSec() ||
           (mountedTrack.durationMs ? mountedTrack.durationMs / 1000 : 0);
-        setCurrentSec(pos);
+        const effectivePos = pos > 0 ? pos : resumePositionSec;
+        setCurrentSec(effectivePos);
         setDurationSec(dur);
+        if (pos > 0) saveActivePlaybackPosition(pos);
       } else if (mountedTrack.youtubeVideoId) {
         const { currentSec: pos, durationSec: dur } =
           youtubePlayer.getPlaybackTime();
-        setCurrentSec(pos);
+        const effectivePos = pos > 0 ? pos : resumePositionSec;
+        setCurrentSec(effectivePos);
         setDurationSec(
           dur || (mountedTrack.durationMs ? mountedTrack.durationMs / 1000 : 0)
         );
+        if (pos > 0) saveActivePlaybackPosition(pos);
       } else {
         const { currentSec: pos, durationSec: dur } =
           vinylAudio.getPlaybackTime();
-        setCurrentSec(pos);
+        const effectivePos = pos > 0 ? pos : resumePositionSec;
+        setCurrentSec(effectivePos);
         setDurationSec(
           dur || (mountedTrack.durationMs ? mountedTrack.durationMs / 1000 : 0)
         );
+        if (pos > 0) saveActivePlaybackPosition(pos);
       }
     };
 
     syncProgress();
     const interval = window.setInterval(syncProgress, 250);
     return () => window.clearInterval(interval);
-  }, [mountedTrack, turntablePhase]);
+  }, [mountedTrack, turntablePhase, resumePositionSec]);
 
   if (!mountedTrack && !heldTrack) return null;
+
+  const handleTogglePlayPause = () => {
+    if (turntablePhase === 'paused' && mountedTrack) {
+      if (mountedTrack.spotifyUri) {
+        spotifyPlayer.activate();
+      } else if (mountedTrack.youtubeVideoId) {
+        youtubePlayer.resume();
+      }
+    }
+    togglePlayPause();
+  };
 
   const commitSeek = (targetSec: number) => {
     if (!mountedTrack) return;
@@ -286,7 +304,7 @@ export function NowPlayingBar({
               </button>
 
               <button
-                onClick={togglePlayPause}
+                onClick={handleTogglePlayPause}
                 className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-amber-100 text-[#201814] shadow transition hover:scale-105 hover:bg-white active:scale-95"
                 title={turntablePhase === 'playing' ? 'Tạm dừng' : 'Phát'}
               >
@@ -627,7 +645,7 @@ export function NowPlayingBar({
               {/* Mobile-only compact Play/Pause button (floating mini-player only) */}
               {isMobileCompact && (
                 <button
-                  onClick={togglePlayPause}
+                  onClick={handleTogglePlayPause}
                   className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-amber-50 transition hover:bg-white/10 active:scale-95 sm:hidden"
                   title={turntablePhase === 'playing' ? 'Tạm dừng' : 'Phát'}
                 >
