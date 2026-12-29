@@ -417,8 +417,6 @@ export function HUD() {
             <div className="flex items-center justify-center gap-2 pt-0.5 text-[10px] text-amber-100/45">
               <a
                 href="/privacy"
-                target="_blank"
-                rel="noopener noreferrer"
                 className="transition hover:text-amber-200 hover:underline"
               >
                 Privacy
@@ -426,8 +424,6 @@ export function HUD() {
               <span>·</span>
               <a
                 href="/terms"
-                target="_blank"
-                rel="noopener noreferrer"
                 className="transition hover:text-amber-200 hover:underline"
               >
                 Terms
