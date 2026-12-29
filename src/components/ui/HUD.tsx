@@ -413,6 +413,26 @@ export function HUD() {
                 <span>{authLoading ? 'Đang vào...' : 'Đăng nhập'}</span>
               </button>
             )}
+            <div className="my-0.5 h-px w-full bg-amber-100/15" />
+            <div className="flex items-center justify-center gap-2 pt-0.5 text-[10px] text-amber-100/45">
+              <a
+                href="/privacy"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="transition hover:text-amber-200 hover:underline"
+              >
+                Privacy
+              </a>
+              <span>·</span>
+              <a
+                href="/terms"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="transition hover:text-amber-200 hover:underline"
+              >
+                Terms
+              </a>
+            </div>
           </div>
         </div>
       </div>

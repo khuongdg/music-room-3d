@@ -1,8 +1,21 @@
 import { Canvas } from '@react-three/fiber';
 import { RoomExperience } from './components/scene/RoomExperience';
 import { HUD } from './components/ui/HUD';
+import { LegalPage } from './components/ui/LegalPage';
 
 export function App() {
+  const pathname =
+    typeof window !== 'undefined'
+      ? window.location.pathname.replace(/\/+$/, '')
+      : '';
+
+  if (pathname === '/privacy') {
+    return <LegalPage page="privacy" />;
+  }
+  if (pathname === '/terms') {
+    return <LegalPage page="terms" />;
+  }
+
   const isMobile =
     typeof window !== 'undefined' && window.innerWidth < 768;
 
