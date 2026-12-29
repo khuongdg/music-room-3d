@@ -20,8 +20,11 @@ export type CharacterAction =
   | 'idle'
   | 'walking'
   | 'sitting'
+  | 'dancing'
   | 'picking_vinyl'
   | 'operating_turntable';
+
+export type DanceMove = 'groove' | 'wave' | 'jump' | 'spin' | 'robot';
 
 export type Vec3 = [number, number, number];
 

@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  envPrefix: ['VITE_', 'SPOTIFY_', 'YOUTUBE_'],
+  envPrefix: ['VITE_', 'SPOTIFY_', 'YOUTUBE_', 'FIREBASE_'],
   assetsInclude: ['**/*.glb', '**/*.gltf', '**/*.hdr'],
   server: {
     host: '127.0.0.1',

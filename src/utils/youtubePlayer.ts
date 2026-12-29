@@ -198,9 +198,31 @@ class YouTubeAudioController {
   private onEndedCallback: (() => void) | null = null;
   private endedForVideoId: string | null = null;
   private messageListenerBound = false;
+  private lastTimeSec = 0;
+  private lastTimeAt = 0;
+  private durationSec = 0;
+  private isPlaying = false;
 
   public setOnEnded(cb: (() => void) | null) {
     this.onEndedCallback = cb;
+  }
+
+  public getPlaybackTime(): { currentSec: number; durationSec: number } {
+    const elapsed =
+      this.isPlaying && this.lastTimeAt > 0
+        ? (Date.now() - this.lastTimeAt) / 1000
+        : 0;
+    const raw = Math.max(0, this.lastTimeSec + elapsed);
+    const currentSec =
+      this.durationSec > 0 ? Math.min(this.durationSec, raw) : raw;
+    return { currentSec, durationSec: this.durationSec };
+  }
+
+  public seek(sec: number) {
+    const clamped = Math.max(0, sec);
+    this.lastTimeSec = clamped;
+    this.lastTimeAt = Date.now();
+    this.postCommand('seekTo', [clamped, true]);
   }
 
   private bindMessageListener() {
@@ -223,12 +245,32 @@ class YouTubeAudioController {
           this.postCommand('playVideo');
         }
 
+        if (data?.event === 'infoDelivery' && data.info) {
+          if (typeof data.info.currentTime === 'number') {
+            this.lastTimeSec = data.info.currentTime;
+            this.lastTimeAt = Date.now();
+          }
+          if (typeof data.info.duration === 'number' && data.info.duration > 0) {
+            this.durationSec = data.info.duration;
+          }
+        }
+
         const playerState =
           data?.event === 'onStateChange'
             ? data.info
             : data?.event === 'infoDelivery' && typeof data.info?.playerState === 'number'
               ? data.info.playerState
               : null;
+
+        if (playerState === 1) {
+          this.isPlaying = true;
+          this.lastTimeAt = Date.now();
+        } else if (playerState === 2 || playerState === 0 || playerState === -1) {
+          if (this.isPlaying && this.lastTimeAt > 0) {
+            this.lastTimeSec += (Date.now() - this.lastTimeAt) / 1000;
+          }
+          this.isPlaying = false;
+        }
 
         // YouTube playerState === 0 means ENDED -> auto-advance to next track!
         if (
@@ -335,11 +377,19 @@ class YouTubeAudioController {
     const isSameVideo = this.currentVideoId === videoId;
     this.currentVideoId = videoId;
     this.endedForVideoId = null;
+    this.lastTimeSec = 0;
+    this.lastTimeAt = Date.now();
+    if (!isSameVideo) {
+      this.durationSec = 0;
+    }
+    this.isPlaying = true;
 
     // Reuse existing loaded iframe via postMessage so mobile audio stays unlocked for auto-next!
     if (this.iframeReady && iframe.src && iframe.src !== 'about:blank') {
       if (!isSameVideo) {
         this.postCommand('loadVideoById', [videoId]);
+      } else {
+        this.postCommand('seekTo', [0, true]);
       }
       this.applyVolume();
       this.postCommand('playVideo');
@@ -360,11 +410,17 @@ class YouTubeAudioController {
 
   public resume() {
     if (this.wrapper) this.wrapper.style.display = 'block';
+    this.isPlaying = true;
+    this.lastTimeAt = Date.now();
     this.applyVolume();
     this.postCommand('playVideo');
   }
 
   public pause() {
+    if (this.isPlaying && this.lastTimeAt > 0) {
+      this.lastTimeSec += (Date.now() - this.lastTimeAt) / 1000;
+    }
+    this.isPlaying = false;
     this.postCommand('pauseVideo');
   }
 
@@ -372,6 +428,10 @@ class YouTubeAudioController {
     this.postCommand('stopVideo');
     this.currentVideoId = null;
     this.endedForVideoId = null;
+    this.lastTimeSec = 0;
+    this.lastTimeAt = 0;
+    this.durationSec = 0;
+    this.isPlaying = false;
     if (this.wrapper) {
       this.wrapper.style.display = 'none';
     }

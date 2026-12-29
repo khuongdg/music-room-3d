@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useEffect, useRef, useState } from 'react';
+import { useFrame, type ThreeEvent } from '@react-three/fiber';
+import { Html } from '@react-three/drei';
 import * as THREE from 'three';
 import { useRoomStore } from '../../store/useRoomStore';
 import { getTrackById } from '../../data/vinylTracks';
@@ -10,7 +11,44 @@ import {
   isPointBlocked,
   resolveCollision,
 } from '../../utils/roomCollision';
-import type { Vec3 } from '../../types/room';
+import { DANCE_PAD_HALF_SIZE, DANCE_PAD_POS } from './DancePad';
+import type { DanceMove, Vec3 } from '../../types/room';
+
+const DANCE_WHEEL_MOVES: { id: DanceMove; label: string }[] = [
+  { id: 'groove', label: 'Nhún nhảy' },
+  { id: 'wave', label: 'Vẫy tay' },
+  { id: 'jump', label: 'Bật nhảy' },
+  { id: 'spin', label: 'Xoay vòng' },
+  { id: 'robot', label: 'Robot' },
+];
+
+/** Builds an SVG annular sector (donut wedge) path between startDeg and endDeg. */
+function buildWedgePath(
+  cx: number,
+  cy: number,
+  innerR: number,
+  outerR: number,
+  startDeg: number,
+  endDeg: number
+): string {
+  const rad = (deg: number) => (deg * Math.PI) / 180;
+  const x1 = cx + outerR * Math.cos(rad(startDeg));
+  const y1 = cy + outerR * Math.sin(rad(startDeg));
+  const x2 = cx + outerR * Math.cos(rad(endDeg));
+  const y2 = cy + outerR * Math.sin(rad(endDeg));
+  const x3 = cx + innerR * Math.cos(rad(endDeg));
+  const y3 = cy + innerR * Math.sin(rad(endDeg));
+  const x4 = cx + innerR * Math.cos(rad(startDeg));
+  const y4 = cy + innerR * Math.sin(rad(startDeg));
+  const largeArc = endDeg - startDeg > 180 ? 1 : 0;
+  return [
+    `M ${x1.toFixed(2)} ${y1.toFixed(2)}`,
+    `A ${outerR} ${outerR} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`,
+    `L ${x3.toFixed(2)} ${y3.toFixed(2)}`,
+    `A ${innerR} ${innerR} 0 ${largeArc} 0 ${x4.toFixed(2)} ${y4.toFixed(2)}`,
+    'Z',
+  ].join(' ');
+}
 
 const MOVE_SPEED = 2.4;
 const SOFA_SIT_POS: Vec3 = [-0.54, 0, -0.92];
@@ -31,6 +69,13 @@ export function CharacterController() {
 
   const heldTrackId = useRoomStore((s) => s.heldTrackId);
   const heldTrack = getTrackById(heldTrackId);
+  const isOnDancePad = useRoomStore((s) => s.isOnDancePad);
+  const isDanceWheelOpen = useRoomStore((s) => s.isDanceWheelOpen);
+  const activeDanceMove = useRoomStore((s) => s.activeDanceMove);
+  const isVinylModalOpen = useRoomStore((s) => s.isVinylModalOpen);
+  const setDanceWheelOpen = useRoomStore((s) => s.setDanceWheelOpen);
+  const setActiveDanceMove = useRoomStore((s) => s.setActiveDanceMove);
+  const [hoveredMove, setHoveredMove] = useState<DanceMove | null>(null);
 
   // Track WASD / Arrow keys
   useEffect(() => {
@@ -38,10 +83,15 @@ export function CharacterController() {
       const key = e.key.toLowerCase();
       if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
         keysRef.current[key] = true;
-        // Cancel scripted click-to-move if user manually steers
+        // Cancel scripted click-to-move or sitting/dancing if user manually steers
         const state = useRoomStore.getState();
-        if (state.characterTarget || state.characterAction === 'sitting') {
+        if (
+          state.characterTarget ||
+          state.characterAction === 'sitting' ||
+          state.characterAction === 'dancing'
+        ) {
           state.clearQueuedInteraction();
+          state.setActiveDanceMove(null);
           state.setCharacterAction('walking');
         }
       }
@@ -192,6 +242,11 @@ export function CharacterController() {
         } else if (queued?.type === 'toggle_lamp') {
           store.setCharacterAction('idle');
           store.toggleLamp();
+        } else if (queued?.type === 'enter_dance_pad') {
+          store.setIsOnDancePad(true);
+          store.setDanceWheelOpen(true);
+          store.setCharacterAction('idle');
+          store.setStatusMessage('Chọn một động tác nhảy trên vòng tròn!');
         } else {
           store.setCharacterAction('idle');
         }
@@ -200,18 +255,98 @@ export function CharacterController() {
       store.setCharacterAction('idle');
     }
 
-    // 3. Procedural articulated animation (walk cycle, sitting, head-bobbing to music, blinking)
+    // Track whether the character is standing inside the corner Dance Pad
+    const insideDancePad =
+      Math.abs(group.position.x - DANCE_PAD_POS[0]) <= DANCE_PAD_HALF_SIZE + 0.04 &&
+      Math.abs(group.position.z - DANCE_PAD_POS[2]) <= DANCE_PAD_HALF_SIZE + 0.04;
+    if (insideDancePad !== store.isOnDancePad) {
+      store.setIsOnDancePad(insideDancePad);
+    }
+
+    // 3. Procedural articulated animation (walk cycle, sitting, dancing, head-bobbing, blinking)
     const t = state.clock.elapsedTime;
     const isWalking = store.characterAction === 'walking';
     const isSitting = store.characterAction === 'sitting';
+    const isDancing =
+      store.characterAction === 'dancing' && Boolean(store.activeDanceMove);
+    const danceMove = store.activeDanceMove;
     const isOperating =
       store.characterAction === 'operating_turntable' ||
       store.characterAction === 'picking_vinyl';
     const isMusicPlaying = store.turntablePhase === 'playing';
     const hasHeldTrack = Boolean(store.heldTrackId);
 
+    // Continuous 360° spin during 'spin' dance move
+    if (isDancing && danceMove === 'spin') {
+      group.rotation.y += dt * 4.2;
+    }
+
     if (bodyRef.current) {
-      if (isWalking) {
+      if (isDancing && danceMove) {
+        if (danceMove === 'groove') {
+          bodyRef.current.position.y = Math.abs(Math.sin(t * 6.5)) * 0.09;
+          bodyRef.current.rotation.x = THREE.MathUtils.lerp(
+            bodyRef.current.rotation.x,
+            Math.sin(t * 6.5) * 0.08,
+            0.22
+          );
+          bodyRef.current.rotation.z = THREE.MathUtils.lerp(
+            bodyRef.current.rotation.z,
+            Math.sin(t * 3.25) * 0.14,
+            0.22
+          );
+        } else if (danceMove === 'wave') {
+          bodyRef.current.position.y = Math.abs(Math.sin(t * 5.2)) * 0.075;
+          bodyRef.current.rotation.x = THREE.MathUtils.lerp(
+            bodyRef.current.rotation.x,
+            -0.06,
+            0.18
+          );
+          bodyRef.current.rotation.z = THREE.MathUtils.lerp(
+            bodyRef.current.rotation.z,
+            Math.sin(t * 4.0) * 0.16,
+            0.22
+          );
+        } else if (danceMove === 'jump') {
+          const hop = Math.max(0, Math.sin(t * 7.5));
+          bodyRef.current.position.y = Math.pow(hop, 1.3) * 0.32;
+          bodyRef.current.rotation.x = THREE.MathUtils.lerp(
+            bodyRef.current.rotation.x,
+            -hop * 0.1,
+            0.25
+          );
+          bodyRef.current.rotation.z = THREE.MathUtils.lerp(
+            bodyRef.current.rotation.z,
+            Math.sin(t * 3.75) * 0.08,
+            0.2
+          );
+        } else if (danceMove === 'spin') {
+          bodyRef.current.position.y = Math.abs(Math.sin(t * 6.0)) * 0.08;
+          bodyRef.current.rotation.x = THREE.MathUtils.lerp(
+            bodyRef.current.rotation.x,
+            0.04,
+            0.16
+          );
+          bodyRef.current.rotation.z = THREE.MathUtils.lerp(
+            bodyRef.current.rotation.z,
+            0.08,
+            0.16
+          );
+        } else if (danceMove === 'robot') {
+          const beat = Math.floor(t * 4.5);
+          bodyRef.current.position.y = (beat % 2) * 0.045;
+          bodyRef.current.rotation.x = THREE.MathUtils.lerp(
+            bodyRef.current.rotation.x,
+            beat % 2 === 0 ? 0.06 : -0.04,
+            0.35
+          );
+          bodyRef.current.rotation.z = THREE.MathUtils.lerp(
+            bodyRef.current.rotation.z,
+            (beat % 4 < 2 ? 1 : -1) * 0.08,
+            0.35
+          );
+        }
+      } else if (isWalking) {
         bodyRef.current.position.y = Math.abs(Math.sin(t * 10)) * 0.055;
         bodyRef.current.rotation.x = THREE.MathUtils.lerp(bodyRef.current.rotation.x, 0.05, 0.16);
         bodyRef.current.rotation.z = THREE.MathUtils.lerp(
@@ -242,18 +377,30 @@ export function CharacterController() {
       }
     }
 
-    // Head gentle look-around / music groove bobbing
+    // Head gentle look-around / music groove bobbing / dance head movement
     if (headRef.current) {
-      const targetPitch = isMusicPlaying
+      let targetPitch = isMusicPlaying
         ? Math.sin(t * 5.2) * 0.075
         : isOperating
           ? 0.22
           : Math.sin(t * 1.4) * 0.03;
-      const targetYaw = isMusicPlaying
+      let targetYaw = isMusicPlaying
         ? Math.sin(t * 2.6) * 0.09
         : Math.sin(t * 0.7) * 0.06;
-      headRef.current.rotation.x = THREE.MathUtils.lerp(headRef.current.rotation.x, targetPitch, 0.14);
-      headRef.current.rotation.y = THREE.MathUtils.lerp(headRef.current.rotation.y, targetYaw, 0.1);
+
+      if (isDancing && danceMove) {
+        if (danceMove === 'robot') {
+          const beat = Math.floor(t * 4.5);
+          targetPitch = beat % 2 === 0 ? 0.14 : -0.06;
+          targetYaw = ((beat % 3) - 1) * 0.28;
+        } else {
+          targetPitch = Math.sin(t * 6.5) * 0.14;
+          targetYaw = Math.sin(t * 3.25) * 0.22;
+        }
+      }
+
+      headRef.current.rotation.x = THREE.MathUtils.lerp(headRef.current.rotation.x, targetPitch, 0.18);
+      headRef.current.rotation.y = THREE.MathUtils.lerp(headRef.current.rotation.y, targetYaw, 0.16);
     }
 
     // Natural eye blink every ~3.8s
@@ -264,7 +411,7 @@ export function CharacterController() {
       rightEyeRef.current.scale.y = THREE.MathUtils.lerp(rightEyeRef.current.scale.y, eyeScaleY, 0.45);
     }
 
-    // Arms swing / hold vinyl / operate turntable / relax on sofa
+    // Arms swing / hold vinyl / operate turntable / relax on sofa / dance moves
     if (leftArmRef.current && rightArmRef.current) {
       let leftTargetX = 0;
       let rightTargetX = 0;
@@ -276,6 +423,36 @@ export function CharacterController() {
         rightTargetX = -0.95;
         leftTargetZ = -0.18;
         rightTargetZ = 0.18;
+      } else if (isDancing && danceMove) {
+        if (danceMove === 'groove') {
+          leftTargetX = -0.75 + Math.sin(t * 6.5) * 0.65;
+          rightTargetX = -0.75 - Math.sin(t * 6.5) * 0.65;
+          leftTargetZ = -0.32 + Math.sin(t * 3.25) * 0.18;
+          rightTargetZ = 0.32 + Math.sin(t * 3.25) * 0.18;
+        } else if (danceMove === 'wave') {
+          leftTargetX = -2.65;
+          rightTargetX = -2.65;
+          const sway = Math.sin(t * 4.0) * 0.45;
+          leftTargetZ = 0.3 + sway;
+          rightTargetZ = -0.3 + sway;
+        } else if (danceMove === 'jump') {
+          const hop = Math.max(0, Math.sin(t * 7.5));
+          leftTargetX = -0.35 - hop * 0.45;
+          rightTargetX = -0.35 - hop * 0.45;
+          leftTargetZ = -0.25 - hop * 1.15;
+          rightTargetZ = 0.25 + hop * 1.15;
+        } else if (danceMove === 'spin') {
+          leftTargetX = -0.15;
+          rightTargetX = -0.15;
+          leftTargetZ = -1.35 - Math.sin(t * 6.0) * 0.15;
+          rightTargetZ = 1.35 + Math.sin(t * 6.0) * 0.15;
+        } else if (danceMove === 'robot') {
+          const beat = Math.floor(t * 4.5) % 4;
+          leftTargetX = beat % 2 === 0 ? -1.45 : -0.35;
+          rightTargetX = beat % 2 === 0 ? -0.35 : -1.45;
+          leftTargetZ = beat < 2 ? -0.95 : -0.2;
+          rightTargetZ = beat < 2 ? 0.2 : 0.95;
+        }
       } else if (isWalking) {
         const swing = Math.sin(t * 10) * 0.65;
         leftTargetX = swing;
@@ -290,18 +467,42 @@ export function CharacterController() {
         rightTargetX = -Math.sin(t * 5.2) * 0.12 - 0.1;
       }
 
-      leftArmRef.current.rotation.x = THREE.MathUtils.lerp(leftArmRef.current.rotation.x, leftTargetX, 0.18);
-      rightArmRef.current.rotation.x = THREE.MathUtils.lerp(rightArmRef.current.rotation.x, rightTargetX, 0.18);
-      leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, leftTargetZ, 0.16);
-      rightArmRef.current.rotation.z = THREE.MathUtils.lerp(rightArmRef.current.rotation.z, rightTargetZ, 0.16);
+      const armLerp = isDancing && danceMove === 'robot' ? 0.42 : 0.2;
+      leftArmRef.current.rotation.x = THREE.MathUtils.lerp(leftArmRef.current.rotation.x, leftTargetX, armLerp);
+      rightArmRef.current.rotation.x = THREE.MathUtils.lerp(rightArmRef.current.rotation.x, rightTargetX, armLerp);
+      leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, leftTargetZ, armLerp);
+      rightArmRef.current.rotation.z = THREE.MathUtils.lerp(rightArmRef.current.rotation.z, rightTargetZ, armLerp);
     }
 
-    // Legs walk stride / seated legs forward
+    // Legs walk stride / seated legs forward / dance footwork
     if (leftLegRef.current && rightLegRef.current) {
       let leftLegX = 0;
       let rightLegX = 0;
+      let leftLegZ = 0;
+      let rightLegZ = 0;
 
-      if (isWalking) {
+      if (isDancing && danceMove) {
+        if (danceMove === 'groove') {
+          leftLegX = Math.sin(t * 6.5) * 0.35;
+          rightLegX = -Math.sin(t * 6.5) * 0.35;
+        } else if (danceMove === 'wave') {
+          leftLegX = Math.sin(t * 4.0) * 0.22;
+          rightLegX = -Math.sin(t * 4.0) * 0.22;
+        } else if (danceMove === 'jump') {
+          const hop = Math.max(0, Math.sin(t * 7.5));
+          leftLegX = -hop * 0.45;
+          rightLegX = hop * 0.35;
+          leftLegZ = -hop * 0.28;
+          rightLegZ = hop * 0.28;
+        } else if (danceMove === 'spin') {
+          leftLegX = Math.sin(t * 6.0) * 0.25;
+          rightLegX = -Math.sin(t * 6.0) * 0.25;
+        } else if (danceMove === 'robot') {
+          const beat = Math.floor(t * 4.5) % 2;
+          leftLegX = beat === 0 ? -0.35 : 0.1;
+          rightLegX = beat === 0 ? 0.1 : -0.35;
+        }
+      } else if (isWalking) {
         const stride = Math.sin(t * 10) * 0.72;
         leftLegX = -stride;
         rightLegX = stride;
@@ -311,13 +512,152 @@ export function CharacterController() {
         rightLegX = -1.35 - sway;
       }
 
-      leftLegRef.current.rotation.x = THREE.MathUtils.lerp(leftLegRef.current.rotation.x, leftLegX, 0.18);
-      rightLegRef.current.rotation.x = THREE.MathUtils.lerp(rightLegRef.current.rotation.x, rightLegX, 0.18);
+      leftLegRef.current.rotation.x = THREE.MathUtils.lerp(leftLegRef.current.rotation.x, leftLegX, 0.2);
+      rightLegRef.current.rotation.x = THREE.MathUtils.lerp(rightLegRef.current.rotation.x, rightLegX, 0.2);
+      leftLegRef.current.rotation.z = THREE.MathUtils.lerp(leftLegRef.current.rotation.z, leftLegZ, 0.2);
+      rightLegRef.current.rotation.z = THREE.MathUtils.lerp(rightLegRef.current.rotation.z, rightLegZ, 0.2);
     }
   });
 
+  const handleCharacterClick = (e: ThreeEvent<MouseEvent>) => {
+    if (!isOnDancePad) return;
+    e.stopPropagation();
+    setDanceWheelOpen(!isDanceWheelOpen);
+  };
+
   return (
-    <group ref={groupRef} position={[0.62, 0, 0.15]} name="Player_Character">
+    <group
+      ref={groupRef}
+      position={[0.62, 0, 0.15]}
+      name="Player_Character"
+      onClick={handleCharacterClick}
+      onPointerOver={(e) => {
+        if (!isOnDancePad) return;
+        e.stopPropagation();
+        document.body.style.cursor = 'pointer';
+      }}
+      onPointerOut={() => {
+        if (!isOnDancePad) return;
+        document.body.style.cursor = 'auto';
+      }}
+    >
+      {/* Liquid-Glass Segmented Radial Dance Menu around the character */}
+      {isOnDancePad && isDanceWheelOpen && !isVinylModalOpen && (
+        <Html position={[0, 0.72, 0]} center zIndexRange={[15, 0]}>
+          <div
+            className="pointer-events-auto relative h-60 w-60 select-none"
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            onPointerLeave={() => setHoveredMove(null)}
+          >
+            {/* Soft liquid-glass circular backdrop */}
+            <div className="pointer-events-none absolute inset-1.5 rounded-full border border-white/20 bg-white/[0.06] shadow-[inset_0_1px_2px_rgba(255,255,255,0.28),0_18px_48px_rgba(0,0,0,0.45)] backdrop-blur-md" />
+
+            {/* Segmented SVG Donut Wedges */}
+            <svg
+              viewBox="0 0 240 240"
+              className="relative h-full w-full overflow-visible"
+            >
+              {DANCE_WHEEL_MOVES.map((move, idx) => {
+                const sliceDeg = 360 / DANCE_WHEEL_MOVES.length; // 72°
+                const gapDeg = 2.6;
+                const centerDeg = -90 + idx * sliceDeg;
+                const startDeg = centerDeg - sliceDeg / 2 + gapDeg / 2;
+                const endDeg = centerDeg + sliceDeg / 2 - gapDeg / 2;
+                const isHovered = hoveredMove === move.id;
+                const isActive = activeDanceMove === move.id;
+                const innerR = 48;
+                const outerR = isHovered ? 116 : 112;
+                const pathD = buildWedgePath(
+                  120,
+                  120,
+                  innerR,
+                  outerR,
+                  startDeg,
+                  endDeg
+                );
+
+                const midRad = (centerDeg * Math.PI) / 180;
+                const labelR = (innerR + outerR) / 2;
+                const lx = 120 + labelR * Math.cos(midRad);
+                const ly = 120 + labelR * Math.sin(midRad);
+
+                const fill = isHovered
+                  ? 'rgba(245, 184, 76, 0.62)'
+                  : isActive
+                    ? 'rgba(245, 184, 76, 0.42)'
+                    : 'rgba(20, 15, 12, 0.42)';
+                const stroke = isHovered
+                  ? 'rgba(255, 244, 214, 0.78)'
+                  : isActive
+                    ? 'rgba(253, 224, 150, 0.55)'
+                    : 'rgba(255, 255, 255, 0.2)';
+
+                return (
+                  <g
+                    key={move.id}
+                    className="cursor-pointer transition-all duration-150"
+                    onPointerEnter={() => setHoveredMove(move.id)}
+                    onPointerLeave={() =>
+                      setHoveredMove((prev) => (prev === move.id ? null : prev))
+                    }
+                    onPointerUp={() => {
+                      setHoveredMove(null);
+                      setActiveDanceMove(move.id);
+                    }}
+                  >
+                    <path
+                      d={pathD}
+                      fill={fill}
+                      stroke={stroke}
+                      strokeWidth={1.2}
+                    />
+                    <text
+                      x={lx}
+                      y={ly}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fill={isHovered || isActive ? '#1e140e' : '#fef3dc'}
+                      fontSize="11.5"
+                      fontWeight={isHovered || isActive ? '700' : '600'}
+                      style={{
+                        pointerEvents: 'none',
+                        textShadow:
+                          isHovered || isActive
+                            ? 'none'
+                            : '0 1px 4px rgba(0,0,0,0.65)',
+                      }}
+                    >
+                      {move.label}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+
+            {/* Liquid-Glass Center Hub: Pause button when dancing, Close when idle */}
+            <button
+              type="button"
+              onPointerUp={() => {
+                setHoveredMove(null);
+                if (activeDanceMove) {
+                  setActiveDanceMove(null);
+                } else {
+                  setDanceWheelOpen(false);
+                }
+              }}
+              className={`absolute top-1/2 left-1/2 flex h-[86px] w-[86px] -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border text-center text-xs font-semibold backdrop-blur-lg transition hover:scale-105 active:scale-95 ${
+                activeDanceMove
+                  ? 'border-rose-200/45 bg-rose-500/45 text-white shadow-[inset_0_1px_2px_rgba(255,255,255,0.4),0_8px_24px_rgba(0,0,0,0.35)] hover:bg-rose-500/65'
+                  : 'border-white/25 bg-white/12 text-amber-50/90 shadow-[inset_0_1px_2px_rgba(255,255,255,0.35),0_8px_24px_rgba(0,0,0,0.3)] hover:bg-white/20'
+              }`}
+            >
+              {activeDanceMove ? 'Tạm dừng' : 'Đóng'}
+            </button>
+          </div>
+        </Html>
+      )}
       <group ref={bodyRef}>
         {/* === TORSO: Cozy Knit Sweater + Collar + Hem === */}
         <group position={[0, 0.56, 0]}>

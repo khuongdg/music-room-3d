@@ -3,14 +3,104 @@ import { VINYL_TRACKS } from '../data/vinylTracks';
 import type {
   CameraPreset,
   CharacterAction,
+  DanceMove,
   TurntablePhase,
   UserPlaylist,
   Vec3,
   VinylTrack,
 } from '../types/room';
+import {
+  saveUserCloudData,
+  type CloudUser,
+  type CloudUserData,
+} from '../utils/firebaseSync';
 
 const USER_PLAYLISTS_STORAGE_KEY = 'vinyl_room_user_playlists_v1';
+const LISTENING_HISTORY_STORAGE_KEY = 'vinyl_room_listening_history_v1';
+const SPOTIFY_RECENT_SEARCHES_KEY = 'vinyl_room_spotify_recent_searches_v1';
+const YOUTUBE_RECENT_SEARCHES_KEY = 'vinyl_room_youtube_recent_searches_v1';
+const MAX_LISTENING_HISTORY = 50;
+const MAX_RECENT_SEARCHES = 15;
 export const FAVORITE_PLAYLIST_ID = 'favorites';
+
+function loadSpotifyRecentSearches(): VinylTrack[] {
+  try {
+    const raw = localStorage.getItem(SPOTIFY_RECENT_SEARCHES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as VinylTrack[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSpotifyRecentSearches(tracks: VinylTrack[]) {
+  try {
+    localStorage.setItem(SPOTIFY_RECENT_SEARCHES_KEY, JSON.stringify(tracks));
+  } catch {
+    // ignore quota/storage errors
+  }
+}
+
+function loadYoutubeRecentSearches(): VinylTrack[] {
+  try {
+    const raw = localStorage.getItem(YOUTUBE_RECENT_SEARCHES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as VinylTrack[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveYoutubeRecentSearches(tracks: VinylTrack[]) {
+  try {
+    localStorage.setItem(YOUTUBE_RECENT_SEARCHES_KEY, JSON.stringify(tracks));
+  } catch {
+    // ignore quota/storage errors
+  }
+}
+
+let cloudSaveTimer: number | null = null;
+function scheduleCloudSync(
+  uid: string | undefined,
+  getSnapshot: () => Partial<CloudUserData>
+) {
+  if (!uid) return;
+  if (cloudSaveTimer !== null) window.clearTimeout(cloudSaveTimer);
+  cloudSaveTimer = window.setTimeout(() => {
+    cloudSaveTimer = null;
+    void saveUserCloudData(uid, getSnapshot()).catch(() => undefined);
+  }, 450);
+}
+
+function loadListeningHistory(): VinylTrack[] {
+  try {
+    const raw = localStorage.getItem(LISTENING_HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as VinylTrack[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveListeningHistory(tracks: VinylTrack[]) {
+  try {
+    localStorage.setItem(LISTENING_HISTORY_STORAGE_KEY, JSON.stringify(tracks));
+  } catch {
+    // ignore quota/storage errors
+  }
+}
+
+function appendListeningHistory(prev: VinylTrack[], track: VinylTrack): VinylTrack[] {
+  const next = [track, ...prev.filter((t) => t.id !== track.id)].slice(
+    0,
+    MAX_LISTENING_HISTORY
+  );
+  saveListeningHistory(next);
+  return next;
+}
 
 function loadUserPlaylists(): UserPlaylist[] {
   try {
@@ -58,7 +148,14 @@ function saveUserPlaylists(playlists: UserPlaylist[]) {
 }
 
 export interface QueuedInteraction {
-  type: 'pickup_vinyl' | 'place_vinyl' | 'open_turntable' | 'sit_sofa' | 'sit_chair' | 'toggle_lamp';
+  type:
+    | 'pickup_vinyl'
+    | 'place_vinyl'
+    | 'open_turntable'
+    | 'sit_sofa'
+    | 'sit_chair'
+    | 'toggle_lamp'
+    | 'enter_dance_pad';
   targetPosition: Vec3;
   seatPosition?: Vec3;
   lookAtPosition?: Vec3;
@@ -86,29 +183,50 @@ interface RoomState {
   characterPosition: Vec3;
   characterTarget: Vec3 | null;
   characterAction: CharacterAction;
+  isOnDancePad: boolean;
+  isDanceWheelOpen: boolean;
+  activeDanceMove: DanceMove | null;
   queuedInteraction: QueuedInteraction | null;
   setCharacterPosition: (pos: Vec3) => void;
   moveCharacterTo: (target: Vec3, interaction?: QueuedInteraction | null) => void;
   setCharacterAction: (action: CharacterAction) => void;
+  setIsOnDancePad: (onPad: boolean) => void;
+  setDanceWheelOpen: (open: boolean) => void;
+  setActiveDanceMove: (move: DanceMove | null) => void;
+  requestEnterDancePad: (padPos: Vec3, lookAtPos: Vec3) => void;
   clearQueuedInteraction: () => void;
 
   // Vinyl & Turntable state machine
   customTracks: Record<string, VinylTrack>;
   playlist: VinylTrack[];
   userPlaylists: UserPlaylist[];
+  listeningHistory: VinylTrack[];
+  spotifyRecentSearches: VinylTrack[];
+  youtubeRecentSearches: VinylTrack[];
+  cloudUser: CloudUser | null;
+  isSyncingCloud: boolean;
   heldTrackId: string | null;
   mountedTrackId: string | null;
   turntablePhase: TurntablePhase;
   isVinylModalOpen: boolean;
+  vinylModalTab: 'public' | 'spotify' | 'playlist' | 'history';
+  spotifyAuthNotice: string | null;
   volume: number;
   isMuted: boolean;
+  isShuffle: boolean;
+  repeatMode: 'off' | 'one';
 
   setHeldTrackId: (id: string | null) => void;
   setMountedTrackId: (id: string | null) => void;
   setTurntablePhase: (phase: TurntablePhase) => void;
   setVinylModalOpen: (open: boolean) => void;
+  setVinylModalTab: (tab: 'public' | 'spotify' | 'playlist' | 'history') => void;
+  setSpotifyAuthNotice: (notice: string | null) => void;
+  requireSpotifyRelogin: (message?: string) => void;
   setVolume: (vol: number) => void;
   toggleMute: () => void;
+  toggleShuffle: () => void;
+  toggleRepeatMode: () => void;
 
   // High-level user actions
   requestPickVinyl: (trackId: string, shelfStandPos: Vec3, shelfPos: Vec3) => void;
@@ -116,10 +234,22 @@ interface RoomState {
   selectTrackForTurntable: (trackId: string) => void;
   selectCustomTrackForTurntable: (track: VinylTrack, queue?: VinylTrack[]) => void;
   createUserPlaylist: (name: string) => string;
+  renameUserPlaylist: (playlistId: string, newName: string) => void;
   deleteUserPlaylist: (playlistId: string) => void;
   toggleFavoriteTrack: (track: VinylTrack) => void;
   toggleTrackInPlaylist: (playlistId: string, track: VinylTrack) => void;
   removeTrackFromPlaylist: (playlistId: string, trackId: string) => void;
+  removeFromListeningHistory: (trackId: string) => void;
+  clearListeningHistory: () => void;
+  addSpotifyRecentSearch: (track: VinylTrack) => void;
+  removeSpotifyRecentSearch: (trackId: string) => void;
+  clearSpotifyRecentSearches: () => void;
+  addYoutubeRecentSearch: (track: VinylTrack) => void;
+  removeYoutubeRecentSearch: (trackId: string) => void;
+  clearYoutubeRecentSearches: () => void;
+  setCloudUser: (user: CloudUser | null) => void;
+  setIsSyncingCloud: (syncing: boolean) => void;
+  hydrateFromCloud: (data: CloudUserData) => void;
   playNextTrack: () => void;
   playPrevTrack: () => void;
   requestSitSofa: (sofaStandPos: Vec3, lookAtPos: Vec3, seatPos?: Vec3) => void;
@@ -166,6 +296,9 @@ export const useRoomStore = create<RoomState>((set, get) => ({
   characterPosition: [0, 0, 1.3],
   characterTarget: null,
   characterAction: 'idle',
+  isOnDancePad: false,
+  isDanceWheelOpen: false,
+  activeDanceMove: null,
   queuedInteraction: null,
 
   setCharacterPosition: (pos) => set({ characterPosition: pos }),
@@ -174,10 +307,47 @@ export const useRoomStore = create<RoomState>((set, get) => ({
     set({
       characterTarget: target,
       characterAction: 'walking',
+      isDanceWheelOpen: false,
+      activeDanceMove: null,
       queuedInteraction: interaction,
     }),
 
   setCharacterAction: (action) => set({ characterAction: action }),
+
+  setIsOnDancePad: (isOnDancePad) =>
+    set((s) => ({
+      isOnDancePad,
+      isDanceWheelOpen: isOnDancePad ? true : false,
+      activeDanceMove: isOnDancePad ? s.activeDanceMove : null,
+      characterAction:
+        !isOnDancePad && s.characterAction === 'dancing'
+          ? 'idle'
+          : s.characterAction,
+    })),
+
+  setDanceWheelOpen: (isDanceWheelOpen) => set({ isDanceWheelOpen }),
+
+  setActiveDanceMove: (activeDanceMove) =>
+    set((s) => ({
+      activeDanceMove,
+      isDanceWheelOpen: false,
+      characterAction: activeDanceMove
+        ? 'dancing'
+        : s.characterAction === 'dancing'
+          ? 'idle'
+          : s.characterAction,
+    })),
+
+  requestEnterDancePad: (padPos, lookAtPos) => {
+    set({
+      statusMessage: 'Đang bước vào ô nhảy...',
+    });
+    get().moveCharacterTo(padPos, {
+      type: 'enter_dance_pad',
+      targetPosition: padPos,
+      lookAtPosition: lookAtPos,
+    });
+  },
 
   clearQueuedInteraction: () =>
     set({ queuedInteraction: null, characterTarget: null }),
@@ -185,19 +355,57 @@ export const useRoomStore = create<RoomState>((set, get) => ({
   customTracks: {},
   playlist: VINYL_TRACKS,
   userPlaylists: loadUserPlaylists(),
+  listeningHistory: loadListeningHistory(),
+  spotifyRecentSearches: loadSpotifyRecentSearches(),
+  youtubeRecentSearches: loadYoutubeRecentSearches(),
+  cloudUser: null,
+  isSyncingCloud: false,
   heldTrackId: null,
   mountedTrackId: null,
   turntablePhase: 'idle',
   isVinylModalOpen: false,
+  vinylModalTab: 'public',
+  spotifyAuthNotice: null,
   volume: 0.7,
   isMuted: false,
+  isShuffle: false,
+  repeatMode: 'off',
 
   setHeldTrackId: (id) => set({ heldTrackId: id }),
   setMountedTrackId: (id) => set({ mountedTrackId: id }),
   setTurntablePhase: (phase) => set({ turntablePhase: phase }),
   setVinylModalOpen: (isVinylModalOpen) => set({ isVinylModalOpen }),
+  setVinylModalTab: (vinylModalTab) => set({ vinylModalTab }),
+  setSpotifyAuthNotice: (spotifyAuthNotice) => set({ spotifyAuthNotice }),
+  requireSpotifyRelogin: (message) =>
+    set({
+      mountedTrackId: null,
+      heldTrackId: null,
+      turntablePhase: 'idle',
+      characterAction: 'idle',
+      vinylModalTab: 'spotify',
+      isVinylModalOpen: true,
+      spotifyAuthNotice:
+        message ??
+        'Phiên Spotify đã hết hạn hoặc bị ngắt kết nối. Vui lòng đăng nhập lại.',
+      statusMessage:
+        message ?? 'Phiên Spotify hết hạn hoặc bị lỗi. Vui lòng đăng nhập lại.',
+    }),
   setVolume: (volume) => set({ volume }),
   toggleMute: () => set((s) => ({ isMuted: !s.isMuted })),
+  toggleShuffle: () =>
+    set((s) => ({
+      isShuffle: !s.isShuffle,
+      statusMessage: !s.isShuffle
+        ? 'Đã bật phát ngẫu nhiên'
+        : 'Đã chuyển về phát theo thứ tự',
+    })),
+  toggleRepeatMode: () =>
+    set((s) => ({
+      repeatMode: s.repeatMode === 'one' ? 'off' : 'one',
+      statusMessage:
+        s.repeatMode === 'one' ? 'Đã tắt lặp lại' : 'Đã bật lặp lại 1 bài',
+    })),
 
   requestPickVinyl: (trackId, shelfStandPos, shelfPos) => {
     set({
@@ -237,13 +445,25 @@ export const useRoomStore = create<RoomState>((set, get) => ({
   },
 
   selectTrackForTurntable: (trackId) => {
-    set({
-      playlist: VINYL_TRACKS,
-      isVinylModalOpen: false,
-      heldTrackId: trackId,
-      characterAction: 'operating_turntable',
-      turntablePhase: 'opening',
-      statusMessage: 'Đang đặt đĩa than lên mâm xoay...',
+    const found = VINYL_TRACKS.find((t) => t.id === trackId);
+    set((s) => {
+      const nextHistory = found
+        ? appendListeningHistory(s.listeningHistory, found)
+        : s.listeningHistory;
+      if (found) {
+        scheduleCloudSync(s.cloudUser?.uid, () => ({
+          listeningHistory: get().listeningHistory,
+        }));
+      }
+      return {
+        playlist: VINYL_TRACKS,
+        listeningHistory: nextHistory,
+        isVinylModalOpen: false,
+        heldTrackId: trackId,
+        characterAction: 'operating_turntable',
+        turntablePhase: 'opening',
+        statusMessage: 'Đang đặt đĩa than lên mâm xoay...',
+      };
     });
   },
 
@@ -254,9 +474,14 @@ export const useRoomStore = create<RoomState>((set, get) => ({
       nextQueue.forEach((item) => {
         mergedCustom[item.id] = item;
       });
+      const nextHistory = appendListeningHistory(s.listeningHistory, track);
+      scheduleCloudSync(s.cloudUser?.uid, () => ({
+        listeningHistory: get().listeningHistory,
+      }));
       return {
         customTracks: mergedCustom,
         playlist: nextQueue,
+        listeningHistory: nextHistory,
         isVinylModalOpen: false,
         heldTrackId: track.id,
         characterAction: 'operating_turntable',
@@ -278,9 +503,28 @@ export const useRoomStore = create<RoomState>((set, get) => ({
     set((s) => {
       const next = [...s.userPlaylists, newPlaylist];
       saveUserPlaylists(next);
+      scheduleCloudSync(s.cloudUser?.uid, () => ({
+        userPlaylists: get().userPlaylists,
+      }));
       return { userPlaylists: next };
     });
     return id;
+  },
+
+  renameUserPlaylist: (playlistId, newName) => {
+    if (playlistId === FAVORITE_PLAYLIST_ID) return;
+    const cleaned = newName.trim();
+    if (!cleaned) return;
+    set((s) => {
+      const next = s.userPlaylists.map((p) =>
+        p.id === playlistId ? { ...p, name: cleaned } : p
+      );
+      saveUserPlaylists(next);
+      scheduleCloudSync(s.cloudUser?.uid, () => ({
+        userPlaylists: get().userPlaylists,
+      }));
+      return { userPlaylists: next };
+    });
   },
 
   deleteUserPlaylist: (playlistId) => {
@@ -288,6 +532,9 @@ export const useRoomStore = create<RoomState>((set, get) => ({
     set((s) => {
       const next = s.userPlaylists.filter((p) => p.id !== playlistId);
       saveUserPlaylists(next);
+      scheduleCloudSync(s.cloudUser?.uid, () => ({
+        userPlaylists: get().userPlaylists,
+      }));
       return { userPlaylists: next };
     });
   },
@@ -309,6 +556,9 @@ export const useRoomStore = create<RoomState>((set, get) => ({
         };
       });
       saveUserPlaylists(next);
+      scheduleCloudSync(s.cloudUser?.uid, () => ({
+        userPlaylists: get().userPlaylists,
+      }));
       return {
         userPlaylists: next,
         customTracks: { ...s.customTracks, [track.id]: track },
@@ -324,34 +574,200 @@ export const useRoomStore = create<RoomState>((set, get) => ({
           : pl
       );
       saveUserPlaylists(next);
+      scheduleCloudSync(s.cloudUser?.uid, () => ({
+        userPlaylists: get().userPlaylists,
+      }));
       return { userPlaylists: next };
     });
   },
 
-  playNextTrack: () => {
-    const { playlist, mountedTrackId } = get();
-    if (!mountedTrackId || playlist.length <= 1) return;
-    const idx = playlist.findIndex((t) => t.id === mountedTrackId);
-    const nextTrack = playlist[(idx + 1 + playlist.length) % playlist.length];
-    if (!nextTrack) return;
-    set({
-      mountedTrackId: nextTrack.id,
-      turntablePhase: 'playing',
-      statusMessage: `Đang phát: ${nextTrack.title} — ${nextTrack.artist}`,
+  removeFromListeningHistory: (trackId) => {
+    set((s) => {
+      const next = s.listeningHistory.filter((t) => t.id !== trackId);
+      saveListeningHistory(next);
+      scheduleCloudSync(s.cloudUser?.uid, () => ({
+        listeningHistory: get().listeningHistory,
+      }));
+      return { listeningHistory: next };
     });
   },
 
-  playPrevTrack: () => {
-    const { playlist, mountedTrackId } = get();
+  clearListeningHistory: () => {
+    saveListeningHistory([]);
+    set((s) => {
+      scheduleCloudSync(s.cloudUser?.uid, () => ({
+        listeningHistory: [],
+      }));
+      return { listeningHistory: [] };
+    });
+  },
+
+  addSpotifyRecentSearch: (track) => {
+    set((s) => {
+      const next = [
+        track,
+        ...s.spotifyRecentSearches.filter((item) => item.id !== track.id),
+      ].slice(0, MAX_RECENT_SEARCHES);
+      saveSpotifyRecentSearches(next);
+      scheduleCloudSync(s.cloudUser?.uid, () => ({
+        spotifyRecentSearches: get().spotifyRecentSearches,
+      }));
+      return { spotifyRecentSearches: next };
+    });
+  },
+
+  removeSpotifyRecentSearch: (trackId) => {
+    set((s) => {
+      const next = s.spotifyRecentSearches.filter((item) => item.id !== trackId);
+      saveSpotifyRecentSearches(next);
+      scheduleCloudSync(s.cloudUser?.uid, () => ({
+        spotifyRecentSearches: get().spotifyRecentSearches,
+      }));
+      return { spotifyRecentSearches: next };
+    });
+  },
+
+  clearSpotifyRecentSearches: () => {
+    saveSpotifyRecentSearches([]);
+    set((s) => {
+      scheduleCloudSync(s.cloudUser?.uid, () => ({
+        spotifyRecentSearches: [],
+      }));
+      return { spotifyRecentSearches: [] };
+    });
+  },
+
+  addYoutubeRecentSearch: (track) => {
+    set((s) => {
+      const next = [
+        track,
+        ...s.youtubeRecentSearches.filter((item) => item.id !== track.id),
+      ].slice(0, MAX_RECENT_SEARCHES);
+      saveYoutubeRecentSearches(next);
+      scheduleCloudSync(s.cloudUser?.uid, () => ({
+        youtubeRecentSearches: get().youtubeRecentSearches,
+      }));
+      return { youtubeRecentSearches: next };
+    });
+  },
+
+  removeYoutubeRecentSearch: (trackId) => {
+    set((s) => {
+      const next = s.youtubeRecentSearches.filter((item) => item.id !== trackId);
+      saveYoutubeRecentSearches(next);
+      scheduleCloudSync(s.cloudUser?.uid, () => ({
+        youtubeRecentSearches: get().youtubeRecentSearches,
+      }));
+      return { youtubeRecentSearches: next };
+    });
+  },
+
+  clearYoutubeRecentSearches: () => {
+    saveYoutubeRecentSearches([]);
+    set((s) => {
+      scheduleCloudSync(s.cloudUser?.uid, () => ({
+        youtubeRecentSearches: [],
+      }));
+      return { youtubeRecentSearches: [] };
+    });
+  },
+
+  setCloudUser: (cloudUser) => set({ cloudUser }),
+  setIsSyncingCloud: (isSyncingCloud) => set({ isSyncingCloud }),
+
+  hydrateFromCloud: (data) => {
+    set((s) => {
+      let nextPlaylists = s.userPlaylists;
+      if (Array.isArray(data.userPlaylists) && data.userPlaylists.length > 0) {
+        const hasFav = data.userPlaylists.some(
+          (p) => p.id === FAVORITE_PLAYLIST_ID
+        );
+        nextPlaylists = hasFav
+          ? data.userPlaylists.map((p) =>
+              p.id === FAVORITE_PLAYLIST_ID ? { ...p, name: 'My Favorite' } : p
+            )
+          : [
+              {
+                id: FAVORITE_PLAYLIST_ID,
+                name: 'My Favorite',
+                tracks: [],
+                createdAt: Date.now(),
+              },
+              ...data.userPlaylists,
+            ];
+        saveUserPlaylists(nextPlaylists);
+      }
+
+      const nextHistory = Array.isArray(data.listeningHistory)
+        ? data.listeningHistory.slice(0, MAX_LISTENING_HISTORY)
+        : s.listeningHistory;
+      if (Array.isArray(data.listeningHistory)) {
+        saveListeningHistory(nextHistory);
+      }
+
+      const nextRecent = Array.isArray(data.spotifyRecentSearches)
+        ? data.spotifyRecentSearches.slice(0, MAX_RECENT_SEARCHES)
+        : s.spotifyRecentSearches;
+      if (Array.isArray(data.spotifyRecentSearches)) {
+        saveSpotifyRecentSearches(nextRecent);
+      }
+
+      const nextYoutubeRecent = Array.isArray(data.youtubeRecentSearches)
+        ? data.youtubeRecentSearches.slice(0, MAX_RECENT_SEARCHES)
+        : s.youtubeRecentSearches;
+      if (Array.isArray(data.youtubeRecentSearches)) {
+        saveYoutubeRecentSearches(nextYoutubeRecent);
+      }
+
+      return {
+        userPlaylists: nextPlaylists,
+        listeningHistory: nextHistory,
+        spotifyRecentSearches: nextRecent,
+        youtubeRecentSearches: nextYoutubeRecent,
+      };
+    });
+  },
+
+  playNextTrack: () => {
+    const { playlist, mountedTrackId, isShuffle } = get();
     if (!mountedTrackId || playlist.length <= 1) return;
-    const idx = playlist.findIndex((t) => t.id === mountedTrackId);
-    const prevTrack = playlist[(idx - 1 + playlist.length) % playlist.length];
+    let nextTrack: VinylTrack | undefined;
+    if (isShuffle) {
+      const candidates = playlist.filter((t) => t.id !== mountedTrackId);
+      nextTrack =
+        candidates[Math.floor(Math.random() * candidates.length)] ?? playlist[0];
+    } else {
+      const idx = playlist.findIndex((t) => t.id === mountedTrackId);
+      nextTrack = playlist[(idx + 1 + playlist.length) % playlist.length];
+    }
+    if (!nextTrack) return;
+    set((s) => ({
+      mountedTrackId: nextTrack.id,
+      turntablePhase: 'playing',
+      listeningHistory: appendListeningHistory(s.listeningHistory, nextTrack),
+      statusMessage: `Đang phát: ${nextTrack.title} — ${nextTrack.artist}`,
+    }));
+  },
+
+  playPrevTrack: () => {
+    const { playlist, mountedTrackId, isShuffle } = get();
+    if (!mountedTrackId || playlist.length <= 1) return;
+    let prevTrack: VinylTrack | undefined;
+    if (isShuffle) {
+      const candidates = playlist.filter((t) => t.id !== mountedTrackId);
+      prevTrack =
+        candidates[Math.floor(Math.random() * candidates.length)] ?? playlist[0];
+    } else {
+      const idx = playlist.findIndex((t) => t.id === mountedTrackId);
+      prevTrack = playlist[(idx - 1 + playlist.length) % playlist.length];
+    }
     if (!prevTrack) return;
-    set({
+    set((s) => ({
       mountedTrackId: prevTrack.id,
       turntablePhase: 'playing',
+      listeningHistory: appendListeningHistory(s.listeningHistory, prevTrack),
       statusMessage: `Đang phát: ${prevTrack.title} — ${prevTrack.artist}`,
-    });
+    }));
   },
 
   requestSitSofa: (sofaStandPos, lookAtPos, seatPos) => {

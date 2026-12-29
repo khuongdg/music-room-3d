@@ -1,27 +1,59 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Camera,
   Disc3,
   Lamp,
   Lightbulb,
-  Mic2,
-  Music,
-  Pause,
-  Play,
-  SkipBack,
-  SkipForward,
+  LogOut,
   SlidersHorizontal,
-  Square,
   Sun,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import { useRoomStore } from '../../store/useRoomStore';
 import { getTrackById } from '../../data/vinylTracks';
 import type { CameraPreset } from '../../types/room';
+import {
+  isFirebaseConfigured,
+  loadUserCloudData,
+  loginWithGoogle,
+  logoutGoogle,
+  saveUserCloudData,
+  subscribeAuthState,
+  subscribeUserCloudData,
+} from '../../utils/firebaseSync';
+import {
+  exportSpotifySession,
+  hasSpotifySession,
+  importSpotifySession,
+  subscribeSpotifySessionChange,
+} from '../../utils/spotifyAuth';
+import { spotifyPlayer } from '../../utils/spotifyPlayer';
 import { VinylPickerModal } from './VinylPickerModal';
 import { LyricsPanel } from './LyricsPanel';
+import { NowPlayingBar } from './NowPlayingBar';
+
+function GoogleIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+      />
+      <path
+        fill="#34A853"
+        d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 0 0 0 10.76l3.98-3.09z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+      />
+    </svg>
+  );
+}
 
 const CAMERA_BUTTONS: { id: CameraPreset; label: string }[] = [
   { id: 'overview', label: 'Toàn phòng' },
@@ -30,61 +62,6 @@ const CAMERA_BUTTONS: { id: CameraPreset; label: string }[] = [
   { id: 'sofa', label: 'Ghế Sofa' },
   { id: 'clock', label: 'Đồng hồ' },
 ];
-
-function MarqueeText({ text, className }: { text: string; className?: string }) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const measureRef = useRef<HTMLSpanElement>(null);
-  const [overflows, setOverflows] = useState(false);
-
-  useEffect(() => {
-    const check = () => {
-      if (!containerRef.current || !measureRef.current) return;
-      setOverflows(
-        measureRef.current.scrollWidth > containerRef.current.clientWidth + 2
-      );
-    };
-    check();
-    const ro = new ResizeObserver(check);
-    if (containerRef.current) ro.observe(containerRef.current);
-    return () => ro.disconnect();
-  }, [text]);
-
-  const durationSec = Math.max(8, text.length * 0.24);
-
-  return (
-    <div
-      ref={containerRef}
-      className={`relative overflow-hidden whitespace-nowrap ${
-        overflows
-          ? '[mask-image:linear-gradient(to_right,transparent,black_8%,black_92%,transparent)]'
-          : ''
-      } ${className ?? ''}`}
-    >
-      {/* Hidden span to accurately measure single-line width */}
-      <span
-        ref={measureRef}
-        aria-hidden="true"
-        className="pointer-events-none invisible absolute whitespace-nowrap"
-      >
-        {text}
-      </span>
-
-      {overflows ? (
-        <div
-          className="animate-marquee-loop"
-          style={{ ['--marquee-duration' as string]: `${durationSec}s` }}
-        >
-          <span className="pr-8">{text}</span>
-          <span className="pr-8" aria-hidden="true">
-            {text}
-          </span>
-        </div>
-      ) : (
-        <span className="block truncate">{text}</span>
-      )}
-    </div>
-  );
-}
 
 export function HUD() {
   const cameraPreset = useRoomStore((s) => s.cameraPreset);
@@ -99,21 +76,120 @@ export function HUD() {
   const heldTrackId = useRoomStore((s) => s.heldTrackId);
   const mountedTrackId = useRoomStore((s) => s.mountedTrackId);
   const customTracks = useRoomStore((s) => s.customTracks);
-  const playlist = useRoomStore((s) => s.playlist);
   const turntablePhase = useRoomStore((s) => s.turntablePhase);
-  const togglePlayPause = useRoomStore((s) => s.togglePlayPause);
-  const playNextTrack = useRoomStore((s) => s.playNextTrack);
-  const playPrevTrack = useRoomStore((s) => s.playPrevTrack);
-  const ejectRecord = useRoomStore((s) => s.ejectRecord);
-  const volume = useRoomStore((s) => s.volume);
-  const isMuted = useRoomStore((s) => s.isMuted);
-  const setVolume = useRoomStore((s) => s.setVolume);
-  const toggleMute = useRoomStore((s) => s.toggleMute);
+  const isVinylModalOpen = useRoomStore((s) => s.isVinylModalOpen);
+  const cloudUser = useRoomStore((s) => s.cloudUser);
+  const isSyncingCloud = useRoomStore((s) => s.isSyncingCloud);
+  const setCloudUser = useRoomStore((s) => s.setCloudUser);
+  const setIsSyncingCloud = useRoomStore((s) => s.setIsSyncingCloud);
+  const hydrateFromCloud = useRoomStore((s) => s.hydrateFromCloud);
+  const setStatusMessage = useRoomStore((s) => s.setStatusMessage);
 
-  const [volumeOpen, setVolumeOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [flashActive, setFlashActive] = useState(false);
   const [lyricsOpen, setLyricsOpen] = useState(true);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [firebaseNotice, setFirebaseNotice] = useState<string | null>(null);
+
+  // Google Auth + Firestore realtime cloud sync (playlists, history, recent searches, Spotify session)
+  useEffect(() => {
+    let unsubCloudDoc: (() => void) | null = null;
+    let unsubSpotifySync: (() => void) | null = null;
+
+    const unsubAuth = subscribeAuthState((user) => {
+      unsubCloudDoc?.();
+      unsubCloudDoc = null;
+      unsubSpotifySync?.();
+      unsubSpotifySync = null;
+
+      setCloudUser(user);
+      if (!user) {
+        setIsSyncingCloud(false);
+        return;
+      }
+
+      setIsSyncingCloud(true);
+      void loadUserCloudData(user.uid)
+        .then((cloudData) => {
+          const state = useRoomStore.getState();
+          if (cloudData) {
+            hydrateFromCloud(cloudData);
+            if (cloudData.spotifySession && !hasSpotifySession()) {
+              const restored = importSpotifySession(cloudData.spotifySession);
+              if (restored) {
+                void spotifyPlayer.connect(state.volume);
+              }
+            }
+          } else {
+            // First time logging in with Google -> seed cloud with current local data
+            void saveUserCloudData(user.uid, {
+              userPlaylists: state.userPlaylists,
+              listeningHistory: state.listeningHistory,
+              spotifyRecentSearches: state.spotifyRecentSearches,
+              youtubeRecentSearches: state.youtubeRecentSearches,
+              spotifySession: exportSpotifySession(),
+            });
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => setIsSyncingCloud(false));
+
+      unsubCloudDoc = subscribeUserCloudData(user.uid, (remoteData) => {
+        hydrateFromCloud(remoteData);
+        if (remoteData.spotifySession && !hasSpotifySession()) {
+          const restored = importSpotifySession(remoteData.spotifySession);
+          if (restored) {
+            void spotifyPlayer.connect(useRoomStore.getState().volume);
+          }
+        }
+      });
+
+      unsubSpotifySync = subscribeSpotifySessionChange(() => {
+        void saveUserCloudData(user.uid, {
+          spotifySession: exportSpotifySession(),
+        }).catch(() => undefined);
+      });
+    });
+
+    return () => {
+      unsubAuth();
+      unsubCloudDoc?.();
+      unsubSpotifySync?.();
+    };
+  }, [hydrateFromCloud, setCloudUser, setIsSyncingCloud]);
+
+  const handleGoogleLogin = async () => {
+    if (!isFirebaseConfigured()) {
+      setFirebaseNotice(
+        'Chưa cấu hình Firebase trong file .env (thêm các biến FIREBASE_* theo mẫu trong .env.example để bật đăng nhập Google & đồng bộ).'
+      );
+      return;
+    }
+    setAuthLoading(true);
+    setFirebaseNotice(null);
+    try {
+      const user = await loginWithGoogle();
+      setStatusMessage(
+        `Đã đăng nhập ${user.displayName ?? user.email ?? 'Google'} — dữ liệu đã đồng bộ.`
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Không thể đăng nhập bằng Google.';
+      if (!msg.includes('popup-closed-by-user')) {
+        setFirebaseNotice(msg);
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleGoogleLogout = async () => {
+    await logoutGoogle();
+    setStatusMessage('Đã đăng xuất tài khoản Google.');
+  };
+
+  const mountedTrack = getTrackById(mountedTrackId, customTracks);
+  const heldTrack = getTrackById(heldTrackId, customTracks);
 
   const handleCaptureScreenshot = () => {
     const canvas = document.querySelector('canvas');
@@ -140,9 +216,6 @@ export function HUD() {
       // ignore screenshot errors
     }
   };
-
-  const mountedTrack = getTrackById(mountedTrackId, customTracks);
-  const heldTrack = getTrackById(heldTrackId, customTracks);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-6">
@@ -244,185 +317,98 @@ export function HUD() {
                 <Lightbulb className="h-4 w-4" />
               </button>
             </div>
+            <div className="my-0.5 h-px w-full bg-amber-100/15" />
+            {cloudUser ? (
+              <div className="flex items-center justify-between gap-1.5 rounded-xl bg-white/5 px-2 py-1.5">
+                <div
+                  className="flex min-w-0 items-center gap-1.5"
+                  title={`${cloudUser.displayName ?? ''} (${cloudUser.email ?? ''}) — ${
+                    isSyncingCloud ? 'Đang đồng bộ...' : 'Đã đồng bộ'
+                  }`}
+                >
+                  {cloudUser.photoURL ? (
+                    <img
+                      src={cloudUser.photoURL}
+                      alt={cloudUser.displayName ?? 'User'}
+                      referrerPolicy="no-referrer"
+                      className="h-5 w-5 shrink-0 rounded-full border border-amber-200/30 object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-500/30 text-[10px] font-bold text-amber-100">
+                      {(cloudUser.displayName ?? cloudUser.email ?? 'U')[0].toUpperCase()}
+                    </span>
+                  )}
+                  <span className="max-w-[64px] truncate text-[11px] font-medium text-amber-100/85">
+                    {cloudUser.displayName?.split(' ')[0] ?? 'Google'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleGoogleLogout()}
+                  title="Đăng xuất Google"
+                  className="shrink-0 cursor-pointer rounded-lg p-1 text-amber-100/55 transition hover:bg-white/10 hover:text-rose-300"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={() => {
+                  void handleGoogleLogin();
+                  setMobileMenuOpen(false);
+                }}
+                title="Đăng nhập Google để đồng bộ Playlist, lịch sử & Spotify"
+                className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-1.5 text-xs font-medium text-amber-50 transition hover:bg-white/20 disabled:opacity-60"
+              >
+                <GoogleIcon className="h-3.5 w-3.5 shrink-0" />
+                <span>{authLoading ? 'Đang vào...' : 'Đăng nhập'}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Bottom Bar: Only show when a vinyl is playing or held */}
-      {(mountedTrack || heldTrack) && (
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          {/* Now Playing / Held Vinyl Card */}
-          <div className="pointer-events-auto flex w-full max-w-full items-center gap-2.5 rounded-2xl border border-amber-200/15 bg-[#201814]/85 px-3 py-2.5 backdrop-blur-md sm:w-auto sm:gap-3 sm:px-4 sm:py-3">
-            {mountedTrack ? (
-              <>
-                <div
-                  className="relative h-10 w-10 shrink-0 animate-spin rounded-full border border-white/20 shadow-inner sm:h-11 sm:w-11"
-                  style={{
-                    animationDuration: '8s',
-                    animationPlayState:
-                      turntablePhase === 'playing' ? 'running' : 'paused',
-                  }}
-                >
-                  {mountedTrack.coverUrl ? (
-                    <img
-                      src={mountedTrack.coverUrl}
-                      alt={mountedTrack.title}
-                      className="h-full w-full rounded-full object-cover"
-                    />
-                  ) : (
-                    <div
-                      className="flex h-full w-full items-center justify-center rounded-full"
-                      style={{ backgroundColor: '#121212' }}
-                    >
-                      <div
-                        className="h-3.5 w-3.5 rounded-full sm:h-4 sm:w-4"
-                        style={{ backgroundColor: mountedTrack.labelColor }}
-                      />
-                    </div>
-                  )}
-                  {/* Tiny vinyl center spindle hole */}
-                  <span className="pointer-events-none absolute top-1/2 left-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-amber-200/40 bg-[#181310]" />
-                </div>
-                <div className="min-w-0 flex-1 sm:w-[175px] sm:flex-initial">
-                  <MarqueeText
-                    text={mountedTrack.title}
-                    className="text-xs font-semibold text-amber-50"
-                  />
-                  <MarqueeText
-                    text={mountedTrack.artist}
-                    className="text-[11px] text-amber-100/65"
-                  />
-                </div>
-                <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-                  {playlist.length > 1 && (
-                    <button
-                      onClick={playPrevTrack}
-                      className="cursor-pointer rounded-xl bg-white/10 p-2 text-amber-100/80 transition hover:bg-white/20"
-                      title="Bài trước"
-                    >
-                      <SkipBack className="h-4 w-4" />
-                    </button>
-                  )}
-                  <button
-                    onClick={togglePlayPause}
-                    className="cursor-pointer rounded-xl bg-amber-500/25 p-2 text-amber-100 transition hover:bg-amber-500/40"
-                    title={turntablePhase === 'playing' ? 'Tạm dừng' : 'Phát'}
-                  >
-                    {turntablePhase === 'playing' ? (
-                      <Pause className="h-4 w-4" />
-                    ) : (
-                      <Play className="h-4 w-4" />
-                    )}
-                  </button>
-                  {playlist.length > 1 && (
-                    <button
-                      onClick={playNextTrack}
-                      className="cursor-pointer rounded-xl bg-white/10 p-2 text-amber-100/80 transition hover:bg-white/20"
-                      title="Bài tiếp theo"
-                    >
-                      <SkipForward className="h-4 w-4" />
-                    </button>
-                  )}
-                  <button
-                    onClick={ejectRecord}
-                    className="cursor-pointer rounded-xl bg-white/10 p-2 text-amber-100/80 transition hover:bg-white/20"
-                    title="Cất đĩa về kệ"
-                  >
-                    <Square className="h-4 w-4" />
-                  </button>
-                  {mountedTrack.spotifyUri && (
-                    <button
-                      onClick={() => setLyricsOpen((v) => !v)}
-                      title={lyricsOpen ? 'Ẩn lời bài hát' : 'Hiện lời bài hát'}
-                      className={`cursor-pointer rounded-xl p-2 transition ${
-                        lyricsOpen
-                          ? 'bg-amber-500/25 text-amber-200'
-                          : 'bg-white/10 text-amber-100/70 hover:bg-white/20 hover:text-amber-50'
-                      }`}
-                    >
-                      <Mic2 className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
-                <div className="ml-1 flex items-center">
-                  <button
-                    onClick={() => setVolumeOpen((v) => !v)}
-                    title={volumeOpen ? 'Ẩn thanh âm lượng' : 'Chỉnh âm lượng'}
-                    className={`cursor-pointer rounded-xl p-2 transition ${
-                      volumeOpen
-                        ? 'bg-amber-500/20 text-amber-200'
-                        : 'text-amber-200/80 hover:bg-white/10 hover:text-amber-100'
-                    }`}
-                  >
-                    {isMuted || volume === 0 ? (
-                      <VolumeX className="h-4 w-4" />
-                    ) : (
-                      <Volume2 className="h-4 w-4" />
-                    )}
-                  </button>
-                  <div
-                    className={`flex items-center transition-all duration-200 ${
-                      volumeOpen
-                        ? 'ml-2 w-24 opacity-100 sm:w-28'
-                        : 'pointer-events-none ml-0 w-0 overflow-hidden opacity-0'
-                    }`}
-                  >
-                    <div className="relative flex h-7 w-full items-center px-2">
-                      {/* Background track */}
-                      <div className="h-1.5 w-full rounded-full bg-amber-100/20">
-                        {/* Filled amber level */}
-                        <div
-                          className="h-full rounded-full bg-amber-400"
-                          style={{
-                            width: `${(isMuted ? 0 : volume) * 100}%`,
-                          }}
-                        />
-                      </div>
-
-                      {/* Musical note draggable thumb */}
-                      <div
-                        className="pointer-events-none absolute top-1/2 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-amber-200/70 bg-amber-400 text-[#201814] shadow-md"
-                        style={{
-                          left: `calc(${(isMuted ? 0 : volume) * 100}% + ${8 - (isMuted ? 0 : volume) * 16}px)`,
-                        }}
-                      >
-                        <Music className="h-3 w-3 stroke-[2.5]" />
-                      </div>
-
-                      {/* Native accessible range overlay for smooth touch & mouse dragging */}
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.02}
-                        value={isMuted ? 0 : volume}
-                        onChange={(e) => {
-                          const val = Number(e.target.value);
-                          if (isMuted && val > 0) toggleMute();
-                          setVolume(val);
-                        }}
-                        aria-label="Âm lượng"
-                        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </>
-            ) : (
-              heldTrack && (
-                <div className="flex items-center gap-2.5 text-xs text-amber-100">
-                  <span
-                    className="h-3 w-3 rounded-full"
-                    style={{ backgroundColor: heldTrack.labelColor }}
-                  />
-                  <span>
-                    Đang cầm trên tay: <strong>{heldTrack.title}</strong> — Click
-                    máy phát đĩa để đặt lên mâm!
-                  </span>
-                </div>
-              )
-            )}
+      {/* Firebase Config / Login Notice Popup */}
+      {firebaseNotice && (
+        <div
+          className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center p-4 backdrop-blur-[2px]"
+          onClick={() => setFirebaseNotice(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-amber-200/30 bg-[#2a1f19] p-4 shadow-[0_16px_48px_rgba(0,0,0,0.65)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <GoogleIcon className="h-4 w-4 shrink-0" />
+                <p className="text-xs font-semibold text-amber-50">
+                  Đăng nhập Google &amp; Đồng bộ
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFirebaseNotice(null)}
+                className="cursor-pointer rounded-lg p-1 text-amber-100/60 hover:bg-white/10 hover:text-amber-50"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs leading-relaxed text-amber-100/80">
+              {firebaseNotice}
+            </p>
           </div>
+        </div>
+      )}
+
+      {/* Bottom Bar: Floating center when modal is closed (when modal is open, player is docked inside modal) */}
+      {(mountedTrack || heldTrack) && !isVinylModalOpen && (
+        <div className="flex flex-wrap items-end justify-center gap-3">
+          <NowPlayingBar
+            lyricsOpen={lyricsOpen}
+            onToggleLyrics={() => setLyricsOpen((v) => !v)}
+          />
         </div>
       )}
 
@@ -437,13 +423,16 @@ export function HUD() {
       {/* Subtle camera shutter flash feedback */}
       <div
         aria-hidden="true"
-        className={`pointer-events-none fixed inset-0 z-30 bg-amber-50 transition-opacity duration-150 ${
+        className={`pointer-events-none fixed inset-0 z-40 bg-amber-50 transition-opacity duration-150 ${
           flashActive ? 'opacity-45' : 'opacity-0'
         }`}
       />
 
       {/* Vinyl Picker & Spotify Search Modal */}
-      <VinylPickerModal />
+      <VinylPickerModal
+        lyricsOpen={lyricsOpen}
+        onToggleLyrics={() => setLyricsOpen((v) => !v)}
+      />
     </div>
   );
 }

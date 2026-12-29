@@ -20,6 +20,28 @@ class VinylAudioEngine {
     this.onEndedCallback = cb;
   }
 
+  public getPlaybackTime(): { currentSec: number; durationSec: number } {
+    if (this.htmlAudio) {
+      const dur = Number.isFinite(this.htmlAudio.duration)
+        ? this.htmlAudio.duration
+        : 0;
+      return {
+        currentSec: this.htmlAudio.currentTime || 0,
+        durationSec: dur,
+      };
+    }
+    return { currentSec: 0, durationSec: 0 };
+  }
+
+  public seek(sec: number) {
+    if (this.htmlAudio && Number.isFinite(this.htmlAudio.duration)) {
+      this.htmlAudio.currentTime = Math.max(
+        0,
+        Math.min(this.htmlAudio.duration, sec)
+      );
+    }
+  }
+
   private ensureContext() {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -149,6 +171,9 @@ class VinylAudioEngine {
             this.htmlAudio?.play().catch(() => undefined);
           }
         };
+      }
+      if (this.htmlAudio.ended) {
+        this.htmlAudio.currentTime = 0;
       }
       this.htmlAudio.volume = muted ? 0 : volume;
       void this.htmlAudio.play();

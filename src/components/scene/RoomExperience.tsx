@@ -9,6 +9,7 @@ import { youtubePlayer } from '../../utils/youtubePlayer';
 import { CameraRig } from './CameraRig';
 import { CharacterController } from './CharacterController';
 import { CozyFallbackRoom } from './CozyFallbackRoom';
+import { DancePad } from './DancePad';
 import { RoomGlbLoader } from './RoomGlbLoader';
 import { StarryNightSky } from './StarryNightSky';
 
@@ -52,10 +53,28 @@ export function RoomExperience() {
     youtubePlayer.setVolume(volume, isMuted);
   }, [volume, isMuted]);
 
-  // Auto-advance to the next track in the playlist when any audio source finishes
+  // Auto-advance (or repeat 1) when any audio source finishes
   useEffect(() => {
     const handleEnded = () => {
-      useRoomStore.getState().playNextTrack();
+      const state = useRoomStore.getState();
+      if (state.repeatMode === 'one' && state.mountedTrackId) {
+        const track = getTrackById(state.mountedTrackId, state.customTracks);
+        if (track) {
+          if (track.youtubeVideoId) {
+            void youtubePlayer.playVideo(
+              track.youtubeVideoId,
+              state.volume,
+              state.isMuted
+            );
+          } else if (track.spotifyUri) {
+            void spotifyPlayer.playUri(track.spotifyUri);
+          } else {
+            vinylAudio.playTrack(track, state.volume, state.isMuted);
+          }
+          return;
+        }
+      }
+      state.playNextTrack();
     };
     vinylAudio.setOnEnded(handleEnded);
     youtubePlayer.setOnEnded(handleEnded);
@@ -72,6 +91,9 @@ export function RoomExperience() {
     const store = useRoomStore.getState();
 
     if (turntablePhase === 'opening') {
+      // Starting a newly selected track from the modal/shelf should always play from the beginning
+      lastSpotifyUriRef.current = null;
+      lastYoutubeIdRef.current = null;
       const t1 = window.setTimeout(() => {
         const current = useRoomStore.getState();
         const nextTrackId = current.heldTrackId;
@@ -124,21 +146,36 @@ export function RoomExperience() {
               });
           }
         } else if (track.spotifyUri) {
+          let cancelled = false;
           lastYoutubeIdRef.current = null;
           youtubePlayer.stop();
           vinylAudio.startCrackleOnly(store.volume, store.isMuted);
-          const isResumingSame = lastSpotifyUriRef.current === track.spotifyUri;
-          lastSpotifyUriRef.current = track.spotifyUri;
+          const isResumingSame =
+            lastSpotifyUriRef.current === track.spotifyUri &&
+            spotifyPlayer.getCurrentTrackUri() === track.spotifyUri;
           const action = isResumingSame
             ? spotifyPlayer.resume()
             : spotifyPlayer.playUri(track.spotifyUri);
-          void action.catch((err) => {
-            useRoomStore
-              .getState()
-              .setStatusMessage(
-                err instanceof Error ? err.message : 'Không thể phát bài trên Spotify.'
-              );
-          });
+          void action
+            .then(() => {
+              if (!cancelled) {
+                lastSpotifyUriRef.current = track.spotifyUri ?? null;
+              }
+            })
+            .catch((err) => {
+              if (cancelled) return;
+              lastSpotifyUriRef.current = null;
+              vinylAudio.stop();
+              const msg =
+                err instanceof Error
+                  ? err.message
+                  : 'Phiên Spotify bị lỗi hoặc ngắt kết nối. Vui lòng đăng nhập lại.';
+              spotifyPlayer.forceResetAuth(msg);
+              useRoomStore.getState().requireSpotifyRelogin(msg);
+            });
+          return () => {
+            cancelled = true;
+          };
         } else {
           lastSpotifyUriRef.current = null;
           lastYoutubeIdRef.current = null;
@@ -173,6 +210,7 @@ export function RoomExperience() {
     }
 
     if (turntablePhase === 'idle') {
+      lastSpotifyUriRef.current = null;
       lastYoutubeIdRef.current = null;
       vinylAudio.stop();
       youtubePlayer.stop();
@@ -234,6 +272,7 @@ export function RoomExperience() {
         {hasGlbFile ? <RoomGlbLoader /> : <CozyFallbackRoom />}
       </Suspense>
 
+      <DancePad />
       <CharacterController />
 
       <ContactShadows

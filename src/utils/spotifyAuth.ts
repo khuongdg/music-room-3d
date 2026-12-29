@@ -90,6 +90,61 @@ interface TokenResponse {
   refresh_token?: string;
 }
 
+export interface SpotifySessionSnapshot {
+  accessToken: string;
+  refreshToken: string | null;
+  expiresAt: number;
+  clientId: string;
+}
+
+const sessionListeners = new Set<() => void>();
+
+export function subscribeSpotifySessionChange(cb: () => void): () => void {
+  sessionListeners.add(cb);
+  return () => {
+    sessionListeners.delete(cb);
+  };
+}
+
+function notifySpotifySessionChange() {
+  sessionListeners.forEach((cb) => cb());
+}
+
+export function exportSpotifySession(): SpotifySessionSnapshot | null {
+  const accessToken = localStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN);
+  const refreshToken = localStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
+  const expiresAt = Number(localStorage.getItem(STORAGE_KEYS.EXPIRES_AT) ?? '0');
+  const clientId = getSpotifyClientId();
+  if (!accessToken && !refreshToken) return null;
+  return {
+    accessToken: accessToken ?? '',
+    refreshToken: refreshToken ?? null,
+    expiresAt,
+    clientId,
+  };
+}
+
+export function importSpotifySession(
+  session: SpotifySessionSnapshot | null | undefined
+): boolean {
+  if (!session || (!session.accessToken && !session.refreshToken)) {
+    return false;
+  }
+  if (session.accessToken) {
+    localStorage.setItem(STORAGE_KEYS.ACCESS_TOKEN, session.accessToken);
+  }
+  if (session.refreshToken) {
+    localStorage.setItem(STORAGE_KEYS.REFRESH_TOKEN, session.refreshToken);
+  }
+  if (session.expiresAt) {
+    localStorage.setItem(STORAGE_KEYS.EXPIRES_AT, String(session.expiresAt));
+  }
+  if (session.clientId && !getSpotifyClientId()) {
+    setStoredSpotifyClientId(session.clientId);
+  }
+  return true;
+}
+
 function saveTokenResponse(data: TokenResponse) {
   const expiresAt = Date.now() + (data.expires_in - 60) * 1000;
   localStorage.setItem(STORAGE_KEYS.ACCESS_TOKEN, data.access_token);
@@ -97,6 +152,7 @@ function saveTokenResponse(data: TokenResponse) {
   if (data.refresh_token) {
     localStorage.setItem(STORAGE_KEYS.REFRESH_TOKEN, data.refresh_token);
   }
+  notifySpotifySessionChange();
 }
 
 /**
@@ -205,4 +261,5 @@ export function logoutSpotify() {
   localStorage.removeItem(STORAGE_KEYS.REFRESH_TOKEN);
   localStorage.removeItem(STORAGE_KEYS.EXPIRES_AT);
   localStorage.removeItem(STORAGE_KEYS.CODE_VERIFIER);
+  notifySpotifySessionChange();
 }
