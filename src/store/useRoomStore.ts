@@ -64,13 +64,24 @@ function saveYoutubeRecentSearches(tracks: VinylTrack[]) {
 let cloudSaveTimer: number | null = null;
 function scheduleCloudSync(
   uid: string | undefined,
-  getSnapshot: () => Partial<CloudUserData>
+  getState: () => {
+    userPlaylists: UserPlaylist[];
+    listeningHistory: VinylTrack[];
+    spotifyRecentSearches: VinylTrack[];
+    youtubeRecentSearches: VinylTrack[];
+  }
 ) {
   if (!uid) return;
   if (cloudSaveTimer !== null) window.clearTimeout(cloudSaveTimer);
   cloudSaveTimer = window.setTimeout(() => {
     cloudSaveTimer = null;
-    void saveUserCloudData(uid, getSnapshot()).catch((err) => {
+    const s = getState();
+    void saveUserCloudData(uid, {
+      userPlaylists: s.userPlaylists,
+      listeningHistory: s.listeningHistory,
+      spotifyRecentSearches: s.spotifyRecentSearches,
+      youtubeRecentSearches: s.youtubeRecentSearches,
+    }).catch((err) => {
       console.error('[FirebaseSync] Save failed:', err);
     });
   }, 150);
@@ -454,9 +465,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
         ? appendListeningHistory(s.listeningHistory, found)
         : s.listeningHistory;
       if (found) {
-        scheduleCloudSync(s.cloudUser?.uid, () => ({
-          listeningHistory: get().listeningHistory,
-        }));
+        scheduleCloudSync(s.cloudUser?.uid, get);
       }
       return {
         playlist: VINYL_TRACKS,
@@ -478,9 +487,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
         mergedCustom[item.id] = item;
       });
       const nextHistory = appendListeningHistory(s.listeningHistory, track);
-      scheduleCloudSync(s.cloudUser?.uid, () => ({
-        listeningHistory: get().listeningHistory,
-      }));
+      scheduleCloudSync(s.cloudUser?.uid, get);
       return {
         customTracks: mergedCustom,
         playlist: nextQueue,
@@ -506,9 +513,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
     set((s) => {
       const next = [...s.userPlaylists, newPlaylist];
       saveUserPlaylists(next);
-      scheduleCloudSync(s.cloudUser?.uid, () => ({
-        userPlaylists: get().userPlaylists,
-      }));
+      scheduleCloudSync(s.cloudUser?.uid, get);
       return { userPlaylists: next };
     });
     return id;
@@ -523,9 +528,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
         p.id === playlistId ? { ...p, name: cleaned } : p
       );
       saveUserPlaylists(next);
-      scheduleCloudSync(s.cloudUser?.uid, () => ({
-        userPlaylists: get().userPlaylists,
-      }));
+      scheduleCloudSync(s.cloudUser?.uid, get);
       return { userPlaylists: next };
     });
   },
@@ -535,9 +538,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
     set((s) => {
       const next = s.userPlaylists.filter((p) => p.id !== playlistId);
       saveUserPlaylists(next);
-      scheduleCloudSync(s.cloudUser?.uid, () => ({
-        userPlaylists: get().userPlaylists,
-      }));
+      scheduleCloudSync(s.cloudUser?.uid, get);
       return { userPlaylists: next };
     });
   },
@@ -559,9 +560,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
         };
       });
       saveUserPlaylists(next);
-      scheduleCloudSync(s.cloudUser?.uid, () => ({
-        userPlaylists: get().userPlaylists,
-      }));
+      scheduleCloudSync(s.cloudUser?.uid, get);
       return {
         userPlaylists: next,
         customTracks: { ...s.customTracks, [track.id]: track },
@@ -577,9 +576,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
           : pl
       );
       saveUserPlaylists(next);
-      scheduleCloudSync(s.cloudUser?.uid, () => ({
-        userPlaylists: get().userPlaylists,
-      }));
+      scheduleCloudSync(s.cloudUser?.uid, get);
       return { userPlaylists: next };
     });
   },
@@ -588,9 +585,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
     set((s) => {
       const next = s.listeningHistory.filter((t) => t.id !== trackId);
       saveListeningHistory(next);
-      scheduleCloudSync(s.cloudUser?.uid, () => ({
-        listeningHistory: get().listeningHistory,
-      }));
+      scheduleCloudSync(s.cloudUser?.uid, get);
       return { listeningHistory: next };
     });
   },
@@ -598,9 +593,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
   clearListeningHistory: () => {
     saveListeningHistory([]);
     set((s) => {
-      scheduleCloudSync(s.cloudUser?.uid, () => ({
-        listeningHistory: [],
-      }));
+      scheduleCloudSync(s.cloudUser?.uid, get);
       return { listeningHistory: [] };
     });
   },
@@ -612,9 +605,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
         ...s.spotifyRecentSearches.filter((item) => item.id !== track.id),
       ].slice(0, MAX_RECENT_SEARCHES);
       saveSpotifyRecentSearches(next);
-      scheduleCloudSync(s.cloudUser?.uid, () => ({
-        spotifyRecentSearches: get().spotifyRecentSearches,
-      }));
+      scheduleCloudSync(s.cloudUser?.uid, get);
       return { spotifyRecentSearches: next };
     });
   },
@@ -623,9 +614,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
     set((s) => {
       const next = s.spotifyRecentSearches.filter((item) => item.id !== trackId);
       saveSpotifyRecentSearches(next);
-      scheduleCloudSync(s.cloudUser?.uid, () => ({
-        spotifyRecentSearches: get().spotifyRecentSearches,
-      }));
+      scheduleCloudSync(s.cloudUser?.uid, get);
       return { spotifyRecentSearches: next };
     });
   },
@@ -633,9 +622,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
   clearSpotifyRecentSearches: () => {
     saveSpotifyRecentSearches([]);
     set((s) => {
-      scheduleCloudSync(s.cloudUser?.uid, () => ({
-        spotifyRecentSearches: [],
-      }));
+      scheduleCloudSync(s.cloudUser?.uid, get);
       return { spotifyRecentSearches: [] };
     });
   },
@@ -647,9 +634,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
         ...s.youtubeRecentSearches.filter((item) => item.id !== track.id),
       ].slice(0, MAX_RECENT_SEARCHES);
       saveYoutubeRecentSearches(next);
-      scheduleCloudSync(s.cloudUser?.uid, () => ({
-        youtubeRecentSearches: get().youtubeRecentSearches,
-      }));
+      scheduleCloudSync(s.cloudUser?.uid, get);
       return { youtubeRecentSearches: next };
     });
   },
@@ -658,9 +643,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
     set((s) => {
       const next = s.youtubeRecentSearches.filter((item) => item.id !== trackId);
       saveYoutubeRecentSearches(next);
-      scheduleCloudSync(s.cloudUser?.uid, () => ({
-        youtubeRecentSearches: get().youtubeRecentSearches,
-      }));
+      scheduleCloudSync(s.cloudUser?.uid, get);
       return { youtubeRecentSearches: next };
     });
   },
@@ -668,9 +651,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
   clearYoutubeRecentSearches: () => {
     saveYoutubeRecentSearches([]);
     set((s) => {
-      scheduleCloudSync(s.cloudUser?.uid, () => ({
-        youtubeRecentSearches: [],
-      }));
+      scheduleCloudSync(s.cloudUser?.uid, get);
       return { youtubeRecentSearches: [] };
     });
   },
@@ -775,12 +756,16 @@ export const useRoomStore = create<RoomState>((set, get) => ({
       nextTrack = playlist[(idx + 1 + playlist.length) % playlist.length];
     }
     if (!nextTrack) return;
-    set((s) => ({
-      mountedTrackId: nextTrack.id,
-      turntablePhase: 'playing',
-      listeningHistory: appendListeningHistory(s.listeningHistory, nextTrack),
-      statusMessage: `Đang phát: ${nextTrack.title} — ${nextTrack.artist}`,
-    }));
+    set((s) => {
+      const nextHistory = appendListeningHistory(s.listeningHistory, nextTrack);
+      scheduleCloudSync(s.cloudUser?.uid, get);
+      return {
+        mountedTrackId: nextTrack.id,
+        turntablePhase: 'playing',
+        listeningHistory: nextHistory,
+        statusMessage: `Đang phát: ${nextTrack.title} — ${nextTrack.artist}`,
+      };
+    });
   },
 
   playPrevTrack: () => {
@@ -796,12 +781,16 @@ export const useRoomStore = create<RoomState>((set, get) => ({
       prevTrack = playlist[(idx - 1 + playlist.length) % playlist.length];
     }
     if (!prevTrack) return;
-    set((s) => ({
-      mountedTrackId: prevTrack.id,
-      turntablePhase: 'playing',
-      listeningHistory: appendListeningHistory(s.listeningHistory, prevTrack),
-      statusMessage: `Đang phát: ${prevTrack.title} — ${prevTrack.artist}`,
-    }));
+    set((s) => {
+      const nextHistory = appendListeningHistory(s.listeningHistory, prevTrack);
+      scheduleCloudSync(s.cloudUser?.uid, get);
+      return {
+        mountedTrackId: prevTrack.id,
+        turntablePhase: 'playing',
+        listeningHistory: nextHistory,
+        statusMessage: `Đang phát: ${prevTrack.title} — ${prevTrack.artist}`,
+      };
+    });
   },
 
   requestSitSofa: (sofaStandPos, lookAtPos, seatPos) => {
