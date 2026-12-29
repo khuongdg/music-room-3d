@@ -53,6 +53,93 @@ export function RoomExperience() {
     youtubePlayer.setVolume(volume, isMuted);
   }, [volume, isMuted]);
 
+  // Sync Media Session API (Lock Screen / Control Center title, artist, artwork & media controls)
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
+      return;
+    }
+    const ms = navigator.mediaSession;
+    const store = useRoomStore.getState();
+    const track = getTrackById(mountedTrackId, store.customTracks);
+
+    if (!track) {
+      ms.metadata = null;
+      ms.playbackState = 'none';
+      return;
+    }
+
+    if (typeof MediaMetadata !== 'undefined') {
+      ms.metadata = new MediaMetadata({
+        title: track.title,
+        artist: track.artist,
+        album: 'Cozy Vinyl Music Room',
+        artwork: track.coverUrl
+          ? [
+              { src: track.coverUrl, sizes: '96x96', type: 'image/jpeg' },
+              { src: track.coverUrl, sizes: '256x256', type: 'image/jpeg' },
+              { src: track.coverUrl, sizes: '512x512', type: 'image/jpeg' },
+            ]
+          : [],
+      });
+    }
+
+    ms.playbackState =
+      turntablePhase === 'playing'
+        ? 'playing'
+        : turntablePhase === 'paused'
+          ? 'paused'
+          : 'none';
+
+    const safeSetHandler = (
+      action: MediaSessionAction,
+      handler: MediaSessionActionHandler | null
+    ) => {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        // some browsers don't support all MediaSession actions
+      }
+    };
+
+    safeSetHandler('play', () => {
+      const s = useRoomStore.getState();
+      if (s.turntablePhase === 'paused') s.togglePlayPause();
+    });
+    safeSetHandler('pause', () => {
+      const s = useRoomStore.getState();
+      if (s.turntablePhase === 'playing') s.togglePlayPause();
+    });
+    safeSetHandler('previoustrack', () => {
+      useRoomStore.getState().playPrevTrack();
+    });
+    safeSetHandler('nexttrack', () => {
+      useRoomStore.getState().playNextTrack();
+    });
+    safeSetHandler('seekto', (details) => {
+      if (typeof details.seekTime !== 'number') return;
+      const cur = getTrackById(
+        useRoomStore.getState().mountedTrackId,
+        useRoomStore.getState().customTracks
+      );
+      if (!cur) return;
+      if (cur.spotifyUri) {
+        void spotifyPlayer.seek(details.seekTime * 1000);
+      } else if (cur.youtubeVideoId) {
+        youtubePlayer.seek(details.seekTime);
+      } else {
+        vinylAudio.seek(details.seekTime);
+      }
+    });
+
+    return () => {
+      safeSetHandler('play', null);
+      safeSetHandler('pause', null);
+      safeSetHandler('previoustrack', null);
+      safeSetHandler('nexttrack', null);
+      safeSetHandler('seekto', null);
+    };
+  }, [mountedTrackId, turntablePhase]);
+
   // Auto-advance (or repeat 1) when any audio source finishes
   useEffect(() => {
     const handleEnded = () => {

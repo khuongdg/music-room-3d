@@ -127,7 +127,7 @@ export async function searchYouTubeMusic(query: string): Promise<VinylTrack[]> {
     type: 'video',
     videoCategoryId: '10', // Music category only
     videoEmbeddable: 'true',
-    maxResults: '10',
+    maxResults: '25',
     q: trimmed,
     key: apiKey,
   });

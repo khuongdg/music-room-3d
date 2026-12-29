@@ -296,7 +296,7 @@ class SpotifyPlaybackService {
     const params = new URLSearchParams({
       q: trimmed,
       type: 'track',
-      limit: '10',
+      limit: '25',
     });
 
     const res = await fetch(`https://api.spotify.com/v1/search?${params.toString()}`, {

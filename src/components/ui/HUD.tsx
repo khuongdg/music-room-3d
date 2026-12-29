@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Disc3,
@@ -87,7 +87,23 @@ export function HUD() {
   const setStatusMessage = useRoomStore((s) => s.setStatusMessage);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuRef = useRef<HTMLDivElement>(null);
   const [flashActive, setFlashActive] = useState(false);
+
+  // Auto-close mobile top-right menu when clicking/tapping anywhere outside
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (
+        mobileMenuRef.current &&
+        !mobileMenuRef.current.contains(e.target as Node)
+      ) {
+        setMobileMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [mobileMenuOpen]);
   const [lyricsOpen, setLyricsOpen] = useState(true);
   const [authLoading, setAuthLoading] = useState(false);
   const [firebaseNotice, setFirebaseNotice] = useState<string | null>(null);
@@ -274,7 +290,7 @@ export function HUD() {
         </div>
 
         {/* Camera Presets & Lights (Collapsible on Mobile, Vertical Column on Desktop) */}
-        <div className="pointer-events-auto flex flex-col items-end gap-1.5">
+        <div ref={mobileMenuRef} className="pointer-events-auto flex flex-col items-end gap-1.5">
           <button
             onClick={() => setMobileMenuOpen((v) => !v)}
             title="Menu góc nhìn & đèn"

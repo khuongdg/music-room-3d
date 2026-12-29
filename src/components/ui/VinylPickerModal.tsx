@@ -402,7 +402,7 @@ export function VinylPickerModal({
         className="relative flex h-[680px] max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-amber-200/20 bg-[#231a15]/95 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex min-h-0 flex-1 flex-col p-5 sm:p-6">
+        <div className="flex min-h-0 flex-1 flex-col p-3.5 sm:p-6">
         {/* Header */}
         <div className="mb-4">
           <div className="flex items-center justify-between gap-2">
@@ -425,56 +425,56 @@ export function VinylPickerModal({
               <X className="h-4 w-4" />
             </button>
           </div>
-          <p className="mt-1 truncate whitespace-nowrap text-[11px] text-amber-100/65 sm:text-xs">
+          <p className="mt-1 whitespace-nowrap text-[clamp(9.5px,2.75vw,12px)] text-amber-100/65">
             Tìm nhạc thực tế, kết nối Spotify hoặc phát từ Playlist của bạn
           </p>
         </div>
 
         {/* 4 Tabs: Tìm nhạc | Spotify | Playlist | Lịch sử */}
-        <div className="mb-4 grid grid-cols-4 gap-1.5 rounded-2xl bg-black/30 p-1">
+        <div className="mb-4 grid grid-cols-4 gap-1 rounded-2xl bg-black/30 p-1 sm:gap-1.5">
           <button
             onClick={() => setActiveTab('public')}
-            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${
+            className={`flex cursor-pointer items-center justify-center gap-1 rounded-xl px-1 py-2 text-[clamp(10px,2.8vw,12px)] font-semibold whitespace-nowrap transition sm:gap-1.5 ${
               activeTab === 'public'
                 ? 'bg-amber-500/30 text-amber-100'
                 : 'text-amber-100/65 hover:text-amber-50'
             }`}
           >
-            <Globe className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Tìm nhạc</span>
+            <Globe className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5" />
+            <span>Tìm nhạc</span>
           </button>
           <button
             onClick={() => setActiveTab('spotify')}
-            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${
+            className={`flex cursor-pointer items-center justify-center gap-1 rounded-xl px-1 py-2 text-[clamp(10px,2.8vw,12px)] font-semibold whitespace-nowrap transition sm:gap-1.5 ${
               activeTab === 'spotify'
                 ? 'bg-emerald-500/25 text-emerald-200'
                 : 'text-amber-100/65 hover:text-amber-50'
             }`}
           >
-            <SpotifyIcon className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Spotify</span>
+            <SpotifyIcon className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5" />
+            <span>Spotify</span>
           </button>
           <button
             onClick={() => setActiveTab('playlist')}
-            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${
+            className={`flex cursor-pointer items-center justify-center gap-1 rounded-xl px-1 py-2 text-[clamp(10px,2.8vw,12px)] font-semibold whitespace-nowrap transition sm:gap-1.5 ${
               activeTab === 'playlist'
                 ? 'bg-rose-500/25 text-rose-100'
                 : 'text-amber-100/65 hover:text-amber-50'
             }`}
           >
-            <ListMusic className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Playlist</span>
+            <ListMusic className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5" />
+            <span>Playlist</span>
           </button>
           <button
             onClick={() => setActiveTab('history')}
-            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${
+            className={`flex cursor-pointer items-center justify-center gap-1 rounded-xl px-1 py-2 text-[clamp(10px,2.8vw,12px)] font-semibold whitespace-nowrap transition sm:gap-1.5 ${
               activeTab === 'history'
                 ? 'bg-sky-500/25 text-sky-200'
                 : 'text-amber-100/65 hover:text-amber-50'
             }`}
           >
-            <History className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Lịch sử</span>
+            <History className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5" />
+            <span>Lịch sử</span>
           </button>
         </div>
 
@@ -482,13 +482,13 @@ export function VinylPickerModal({
         {activeTab === 'public' && (
           <div className="flex min-h-0 flex-1 flex-col">
             <div className="relative mb-2.5">
-              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-amber-100/45" />
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-amber-100/45" />
               <input
                 type="text"
                 value={publicQuery}
                 onChange={(e) => setPublicQuery(e.target.value)}
                 placeholder="Tìm tên bài hát hoặc dán link YouTube..."
-                className="w-full rounded-2xl border border-amber-100/15 bg-black/35 py-2.5 pr-9 pl-10 text-base text-amber-50 placeholder:text-amber-100/40 focus:border-amber-400/50 focus:outline-none sm:text-xs"
+                className="h-9 w-full rounded-xl border border-amber-100/15 bg-black/35 pr-9 pl-9 text-xs text-amber-50 placeholder:text-[clamp(11px,3vw,12px)] placeholder:text-amber-100/40 focus:border-amber-400/50 focus:outline-none"
               />
               {publicQuery && (
                 <button
@@ -503,13 +503,13 @@ export function VinylPickerModal({
             </div>
 
             {/* Quick suggestion chips + YouTube API Key status */}
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-1.5">
+            <div className="mb-3 flex flex-nowrap items-center justify-between gap-1 sm:gap-2">
+              <div className="flex min-w-0 flex-nowrap items-center gap-1 sm:gap-1.5">
                 {QUICK_SUGGESTIONS.map((chip) => (
                   <button
                     key={chip}
                     onClick={() => setPublicQuery(chip)}
-                    className="cursor-pointer rounded-full border border-amber-200/15 bg-white/5 px-2.5 py-1 text-[11px] text-amber-100/75 transition hover:border-amber-300/40 hover:bg-amber-500/15 hover:text-amber-50"
+                    className="cursor-pointer rounded-full border border-amber-200/15 bg-white/5 px-2 py-1 text-[clamp(9.5px,2.5vw,11px)] whitespace-nowrap text-amber-100/75 transition hover:border-amber-300/40 hover:bg-amber-500/15 hover:text-amber-50 sm:px-2.5"
                   >
                     {chip}
                   </button>
@@ -517,14 +517,14 @@ export function VinylPickerModal({
               </div>
               <button
                 onClick={() => setShowYtKeyBox((v) => !v)}
-                className={`flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] transition ${
+                className={`flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-[clamp(9.5px,2.5vw,11px)] whitespace-nowrap transition sm:px-2.5 ${
                   hasYtKey
                     ? 'bg-emerald-500/20 text-emerald-300'
                     : 'bg-amber-500/15 text-amber-200/80 hover:bg-amber-500/25'
                 }`}
                 title="Cấu hình YouTube API Key để search & phát full bài"
               >
-                <KeyRound className="h-3 w-3" />
+                <KeyRound className="h-2.5 w-2.5 shrink-0 sm:h-3 sm:w-3" />
                 {hasYtKey ? 'YouTube Full' : 'Bật YouTube Full'}
               </button>
             </div>
@@ -711,7 +711,7 @@ export function VinylPickerModal({
         {activeTab === 'playlist' && (
           <div className="flex min-h-0 flex-1 flex-col">
             {/* Create new custom-named playlist */}
-            <div className="mb-3 flex items-center gap-2">
+            <div className="mb-3 flex items-stretch gap-2">
               <input
                 type="text"
                 value={newPlaylistName}
@@ -720,11 +720,11 @@ export function VinylPickerModal({
                   if (e.key === 'Enter') handleCreatePlaylist();
                 }}
                 placeholder="Đặt tên playlist mới..."
-                className="min-w-0 flex-1 rounded-xl border border-amber-100/15 bg-black/35 px-3 py-2 text-base text-amber-50 placeholder:text-amber-100/40 focus:border-rose-400/50 focus:outline-none sm:text-xs"
+                className="h-9 min-w-0 flex-1 rounded-xl border border-amber-100/15 bg-black/35 px-3 text-xs text-amber-50 placeholder:text-amber-100/40 focus:border-rose-400/50 focus:outline-none"
               />
               <button
                 onClick={handleCreatePlaylist}
-                className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl bg-rose-500/25 px-3 py-2 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/40"
+                className="flex h-9 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl bg-rose-500/25 px-3.5 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/40"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Tạo
@@ -1076,13 +1076,13 @@ export function VinylPickerModal({
                 </div>
 
                 <div className="relative mb-3">
-                  <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-amber-100/45" />
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-amber-100/45" />
                   <input
                     type="text"
                     value={spotifyQuery}
                     onChange={(e) => setSpotifyQuery(e.target.value)}
                     placeholder="Tìm bài hát, nghệ sĩ trên Spotify..."
-                    className="w-full rounded-2xl border border-amber-100/15 bg-black/35 py-2.5 pr-9 pl-10 text-base text-amber-50 placeholder:text-amber-100/40 focus:border-emerald-400/50 focus:outline-none sm:text-xs"
+                    className="h-9 w-full rounded-xl border border-amber-100/15 bg-black/35 pr-9 pl-9 text-xs text-amber-50 placeholder:text-[clamp(11px,3vw,12px)] placeholder:text-amber-100/40 focus:border-emerald-400/50 focus:outline-none"
                   />
                   {spotifyQuery && (
                     <button
@@ -1500,7 +1500,7 @@ export function VinylPickerModal({
               </div>
 
               {/* Create custom-named playlist & add immediately (pinned at top) */}
-              <div className="mb-3 flex items-center gap-2 border-b border-amber-100/10 pb-3">
+              <div className="mb-3 flex items-stretch gap-2 border-b border-amber-100/10 pb-3">
                 <input
                   type="text"
                   value={quickNewPlaylistName}
@@ -1509,11 +1509,11 @@ export function VinylPickerModal({
                     if (e.key === 'Enter') handleQuickCreateAndAdd();
                   }}
                   placeholder="Tên playlist mới..."
-                  className="min-w-0 flex-1 rounded-xl border border-amber-100/15 bg-black/35 px-3 py-2 text-base text-amber-50 placeholder:text-amber-100/35 focus:border-rose-400/50 focus:outline-none sm:py-1.5 sm:text-xs"
+                  className="h-9 min-w-0 flex-1 rounded-xl border border-amber-100/15 bg-black/35 px-3 text-xs text-amber-50 placeholder:text-amber-100/35 focus:border-rose-400/50 focus:outline-none"
                 />
                 <button
                   onClick={handleQuickCreateAndAdd}
-                  className="shrink-0 cursor-pointer whitespace-nowrap rounded-xl bg-rose-500 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-400 sm:py-1.5"
+                  className="h-9 shrink-0 cursor-pointer whitespace-nowrap rounded-xl bg-rose-500 px-3.5 text-xs font-semibold text-white transition hover:bg-rose-400"
                 >
                   Thêm
                 </button>
