@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   Check,
   ChevronDown,
+  ChevronRight,
   Disc3,
   Globe,
   Heart,
@@ -15,6 +17,7 @@ import {
   Plus,
   Search,
   Trash2,
+  User,
   X,
 } from 'lucide-react';
 import { FAVORITE_PLAYLIST_ID, useRoomStore } from '../../store/useRoomStore';
@@ -38,11 +41,31 @@ import {
 } from '../../utils/spotifyAuth';
 import {
   spotifyPlayer,
+  type SpotifyAlbumItem,
+  type SpotifyArtistItem,
   type SpotifyConnectionStatus,
+  type SpotifyPlaylistItem,
+  type SpotifySearchAllResult,
+  type SpotifySearchFilter,
 } from '../../utils/spotifyPlayer';
 import { NowPlayingBar } from './NowPlayingBar';
 
 const QUICK_SUGGESTIONS = ['Lo-fi', 'Ballad', 'City Pop', 'Acoustic'];
+
+const SPOTIFY_FILTERS: { id: SpotifySearchFilter; label: string }[] = [
+  { id: 'all', label: 'Tất cả' },
+  { id: 'track', label: 'Bài hát' },
+  { id: 'album', label: 'Album' },
+  { id: 'artist', label: 'Nghệ sĩ' },
+  { id: 'playlist', label: 'Playlist' },
+];
+
+const EMPTY_SPOTIFY_SEARCH: SpotifySearchAllResult = {
+  tracks: [],
+  albums: [],
+  artists: [],
+  playlists: [],
+};
 
 function SpotifyIcon({ className }: { className?: string }) {
   return (
@@ -88,6 +111,7 @@ export function VinylPickerModal({
   );
   const userPlaylists = useRoomStore((s) => s.userPlaylists);
   const createUserPlaylist = useRoomStore((s) => s.createUserPlaylist);
+  const importUserPlaylist = useRoomStore((s) => s.importUserPlaylist);
   const renameUserPlaylist = useRoomStore((s) => s.renameUserPlaylist);
   const deleteUserPlaylist = useRoomStore((s) => s.deleteUserPlaylist);
   const toggleFavoriteTrack = useRoomStore((s) => s.toggleFavoriteTrack);
@@ -137,7 +161,12 @@ export function VinylPickerModal({
   const [pickerTrack, setPickerTrack] = useState<VinylTrack | null>(null);
   const [actionMenuTrack, setActionMenuTrack] = useState<{
     track: VinylTrack;
-    sourceTab: 'public' | 'spotify' | 'history';
+    sourceTab:
+      | 'public'
+      | 'spotify'
+      | 'history'
+      | 'youtube_recent'
+      | 'spotify_recent';
   } | null>(null);
   const [quickNewPlaylistName, setQuickNewPlaylistName] = useState('');
 
@@ -156,7 +185,18 @@ export function VinylPickerModal({
   const [sdkStatus, setSdkStatus] = useState<SpotifyConnectionStatus>('disconnected');
   const [sdkError, setSdkError] = useState<string | null>(null);
   const [spotifyQuery, setSpotifyQuery] = useState('');
-  const [spotifyResults, setSpotifyResults] = useState<VinylTrack[]>([]);
+  const [spotifyFilter, setSpotifyFilter] = useState<SpotifySearchFilter>('all');
+  const [spotifySearchResult, setSpotifySearchResult] =
+    useState<SpotifySearchAllResult>(EMPTY_SPOTIFY_SEARCH);
+  const [spotifyDetailView, setSpotifyDetailView] = useState<{
+    kind: 'album' | 'artist' | 'playlist';
+    title: string;
+    subtitle: string;
+    coverUrl?: string;
+    tracks: VinylTrack[];
+    loading: boolean;
+    saved?: boolean;
+  } | null>(null);
   const [isSpotifySearching, setIsSpotifySearching] = useState(false);
   const [spotifyError, setSpotifyError] = useState<string | null>(null);
 
@@ -256,12 +296,13 @@ export function VinylPickerModal({
     };
   }, [publicQuery, isVinylModalOpen, activeTab, hasYtKey]);
 
-  // Debounced Spotify Search
+  // Debounced Spotify Search (Tracks, Albums, Artists, Playlists)
   useEffect(() => {
     if (!isVinylModalOpen || activeTab !== 'spotify' || !isLoggedIn) return;
     const trimmed = spotifyQuery.trim();
     if (!trimmed) {
-      setSpotifyResults([]);
+      setSpotifySearchResult(EMPTY_SPOTIFY_SEARCH);
+      setSpotifyDetailView(null);
       setSpotifyError(null);
       return;
     }
@@ -270,10 +311,11 @@ export function VinylPickerModal({
     const timer = window.setTimeout(() => {
       setIsSpotifySearching(true);
       setSpotifyError(null);
+      setSpotifyDetailView(null);
       void spotifyPlayer
-        .searchTracks(trimmed)
-        .then((tracks) => {
-          if (!cancelled) setSpotifyResults(tracks);
+        .searchAll(trimmed, spotifyFilter)
+        .then((res) => {
+          if (!cancelled) setSpotifySearchResult(res);
         })
         .catch((err) => {
           if (!cancelled) {
@@ -291,7 +333,7 @@ export function VinylPickerModal({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [spotifyQuery, isVinylModalOpen, activeTab, isLoggedIn]);
+  }, [spotifyQuery, spotifyFilter, isVinylModalOpen, activeTab, isLoggedIn]);
 
   if (!isVinylModalOpen) return null;
 
@@ -383,9 +425,79 @@ export function VinylPickerModal({
     spotifyPlayer.disconnect();
     logoutSpotify();
     setIsLoggedIn(false);
-    setSpotifyResults([]);
+    setSpotifySearchResult(EMPTY_SPOTIFY_SEARCH);
+    setSpotifyDetailView(null);
     setSpotifyQuery('');
     setSpotifyError(null);
+  };
+
+  const handleOpenSpotifyAlbum = async (album: SpotifyAlbumItem) => {
+    setSpotifyError(null);
+    setSpotifyDetailView({
+      kind: 'album',
+      title: album.name,
+      subtitle: `Album • ${album.artist}${album.releaseYear ? ` • ${album.releaseYear}` : ''}`,
+      coverUrl: album.coverUrl,
+      tracks: [],
+      loading: true,
+    });
+    try {
+      const tracks = await spotifyPlayer.getAlbumTracks(album);
+      setSpotifyDetailView((prev) =>
+        prev ? { ...prev, tracks, loading: false } : null
+      );
+    } catch (err) {
+      setSpotifyError(
+        err instanceof Error ? err.message : 'Không thể tải album.'
+      );
+      setSpotifyDetailView(null);
+    }
+  };
+
+  const handleOpenSpotifyArtist = async (artist: SpotifyArtistItem) => {
+    setSpotifyError(null);
+    setSpotifyDetailView({
+      kind: 'artist',
+      title: artist.name,
+      subtitle: 'Bài hát nổi bật trên Spotify',
+      coverUrl: artist.coverUrl,
+      tracks: [],
+      loading: true,
+    });
+    try {
+      const tracks = await spotifyPlayer.getArtistTopTracks(artist.id);
+      setSpotifyDetailView((prev) =>
+        prev ? { ...prev, tracks, loading: false } : null
+      );
+    } catch (err) {
+      setSpotifyError(
+        err instanceof Error ? err.message : 'Không thể tải bài hát nghệ sĩ.'
+      );
+      setSpotifyDetailView(null);
+    }
+  };
+
+  const handleOpenSpotifyPlaylist = async (playlist: SpotifyPlaylistItem) => {
+    setSpotifyError(null);
+    setSpotifyDetailView({
+      kind: 'playlist',
+      title: playlist.name,
+      subtitle: `Playlist • ${playlist.owner}`,
+      coverUrl: playlist.coverUrl,
+      tracks: [],
+      loading: true,
+    });
+    try {
+      const tracks = await spotifyPlayer.getPlaylistTracks(playlist.id);
+      setSpotifyDetailView((prev) =>
+        prev ? { ...prev, tracks, loading: false } : null
+      );
+    } catch (err) {
+      setSpotifyError(
+        err instanceof Error ? err.message : 'Không thể tải playlist.'
+      );
+      setSpotifyDetailView(null);
+    }
   };
 
   return (
@@ -399,7 +511,7 @@ export function VinylPickerModal({
       }}
     >
       <div
-        className="relative flex h-[680px] max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-amber-200/20 bg-[#231a15]/95 shadow-2xl"
+        className="relative flex h-[680px] max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-amber-200/20 bg-gradient-to-b from-[#251c16]/95 via-[#1c1512]/95 to-[#17110e]/97 shadow-[inset_0_1px_0_rgba(253,230,138,0.14),0_28px_72px_rgba(0,0,0,0.68)] backdrop-blur-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex min-h-0 flex-1 flex-col p-3.5 sm:p-6">
@@ -430,14 +542,14 @@ export function VinylPickerModal({
           </p>
         </div>
 
-        {/* 4 Tabs: Tìm nhạc | Spotify | Playlist | Lịch sử */}
-        <div className="mb-4 grid grid-cols-4 gap-1 rounded-2xl bg-black/30 p-1 sm:gap-1.5">
+        {/* 4 Tabs: Tìm nhạc | Spotify | Playlist | Lịch sử (Unified Cozy Walnut & Warm Amber) */}
+        <div className="mb-4 grid grid-cols-4 gap-1 rounded-2xl border border-amber-200/10 bg-black/35 p-1 sm:gap-1.5">
           <button
             onClick={() => setActiveTab('public')}
-            className={`flex cursor-pointer items-center justify-center gap-1 rounded-xl px-1 py-2 text-[clamp(10px,2.8vw,12px)] font-semibold whitespace-nowrap transition sm:gap-1.5 ${
+            className={`flex cursor-pointer items-center justify-center gap-1 rounded-xl border px-1 py-2 text-[clamp(10px,2.8vw,12px)] font-semibold whitespace-nowrap transition sm:gap-1.5 ${
               activeTab === 'public'
-                ? 'bg-amber-500/30 text-amber-100'
-                : 'text-amber-100/65 hover:text-amber-50'
+                ? 'border-amber-300/30 bg-amber-400/20 text-amber-100 shadow-[inset_0_1px_0_rgba(253,230,138,0.2)]'
+                : 'border-transparent text-amber-100/60 hover:bg-white/5 hover:text-amber-50'
             }`}
           >
             <Globe className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5" />
@@ -445,21 +557,25 @@ export function VinylPickerModal({
           </button>
           <button
             onClick={() => setActiveTab('spotify')}
-            className={`flex cursor-pointer items-center justify-center gap-1 rounded-xl px-1 py-2 text-[clamp(10px,2.8vw,12px)] font-semibold whitespace-nowrap transition sm:gap-1.5 ${
+            className={`flex cursor-pointer items-center justify-center gap-1 rounded-xl border px-1 py-2 text-[clamp(10px,2.8vw,12px)] font-semibold whitespace-nowrap transition sm:gap-1.5 ${
               activeTab === 'spotify'
-                ? 'bg-emerald-500/25 text-emerald-200'
-                : 'text-amber-100/65 hover:text-amber-50'
+                ? 'border-amber-300/30 bg-amber-400/20 text-amber-100 shadow-[inset_0_1px_0_rgba(253,230,138,0.2)]'
+                : 'border-transparent text-amber-100/60 hover:bg-white/5 hover:text-amber-50'
             }`}
           >
-            <SpotifyIcon className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5" />
+            <SpotifyIcon
+              className={`h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5 ${
+                activeTab === 'spotify' ? 'text-emerald-400' : 'text-emerald-400/75'
+              }`}
+            />
             <span>Spotify</span>
           </button>
           <button
             onClick={() => setActiveTab('playlist')}
-            className={`flex cursor-pointer items-center justify-center gap-1 rounded-xl px-1 py-2 text-[clamp(10px,2.8vw,12px)] font-semibold whitespace-nowrap transition sm:gap-1.5 ${
+            className={`flex cursor-pointer items-center justify-center gap-1 rounded-xl border px-1 py-2 text-[clamp(10px,2.8vw,12px)] font-semibold whitespace-nowrap transition sm:gap-1.5 ${
               activeTab === 'playlist'
-                ? 'bg-rose-500/25 text-rose-100'
-                : 'text-amber-100/65 hover:text-amber-50'
+                ? 'border-amber-300/30 bg-amber-400/20 text-amber-100 shadow-[inset_0_1px_0_rgba(253,230,138,0.2)]'
+                : 'border-transparent text-amber-100/60 hover:bg-white/5 hover:text-amber-50'
             }`}
           >
             <ListMusic className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5" />
@@ -467,10 +583,10 @@ export function VinylPickerModal({
           </button>
           <button
             onClick={() => setActiveTab('history')}
-            className={`flex cursor-pointer items-center justify-center gap-1 rounded-xl px-1 py-2 text-[clamp(10px,2.8vw,12px)] font-semibold whitespace-nowrap transition sm:gap-1.5 ${
+            className={`flex cursor-pointer items-center justify-center gap-1 rounded-xl border px-1 py-2 text-[clamp(10px,2.8vw,12px)] font-semibold whitespace-nowrap transition sm:gap-1.5 ${
               activeTab === 'history'
-                ? 'bg-sky-500/25 text-sky-200'
-                : 'text-amber-100/65 hover:text-amber-50'
+                ? 'border-amber-300/30 bg-amber-400/20 text-amber-100 shadow-[inset_0_1px_0_rgba(253,230,138,0.2)]'
+                : 'border-transparent text-amber-100/60 hover:bg-white/5 hover:text-amber-50'
             }`}
           >
             <History className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5" />
@@ -617,11 +733,16 @@ export function VinylPickerModal({
                             </button>
                             <button
                               type="button"
-                              onClick={() => removeYoutubeRecentSearch(track.id)}
-                              title="Xóa khỏi tìm kiếm gần đây"
-                              className="shrink-0 cursor-pointer rounded-full p-1.5 text-amber-100/40 transition hover:bg-white/10 hover:text-amber-50"
+                              onClick={() =>
+                                setActionMenuTrack({
+                                  track,
+                                  sourceTab: 'youtube_recent',
+                                })
+                              }
+                              title="Tuỳ chọn"
+                              className="shrink-0 cursor-pointer rounded-xl p-2 text-amber-100/60 transition hover:bg-white/10 hover:text-amber-50"
                             >
-                              <X className="h-3.5 w-3.5" />
+                              <MoreHorizontal className="h-4 w-4" />
                             </button>
                           </div>
                         );
@@ -720,11 +841,11 @@ export function VinylPickerModal({
                   if (e.key === 'Enter') handleCreatePlaylist();
                 }}
                 placeholder="Đặt tên playlist mới..."
-                className="h-9 min-w-0 flex-1 rounded-xl border border-amber-100/15 bg-black/35 px-3 text-xs text-amber-50 placeholder:text-amber-100/40 focus:border-rose-400/50 focus:outline-none"
+                className="h-9 min-w-0 flex-1 rounded-xl border border-amber-100/15 bg-black/35 px-3 text-xs text-amber-50 placeholder:text-amber-100/40 focus:border-amber-400/55 focus:outline-none"
               />
               <button
                 onClick={handleCreatePlaylist}
-                className="flex h-9 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl bg-rose-500/25 px-3.5 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/40"
+                className="flex h-9 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl bg-amber-400 px-3.5 text-xs font-semibold text-[#1c1410] shadow transition hover:bg-amber-300"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Tạo
@@ -777,7 +898,7 @@ export function VinylPickerModal({
                         }}
                         className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium transition ${
                           isSelected
-                            ? 'bg-rose-500/25 text-rose-100'
+                            ? 'bg-amber-400/20 text-amber-100'
                             : 'text-amber-100/80 hover:bg-white/10 hover:text-amber-50'
                         }`}
                       >
@@ -790,7 +911,7 @@ export function VinylPickerModal({
                           <span className="truncate">{pl.name}</span>
                         </span>
                         {isSelected && (
-                          <Check className="h-3.5 w-3.5 shrink-0 text-rose-300" />
+                          <Check className="h-3.5 w-3.5 shrink-0 text-amber-300" />
                         )}
                       </button>
                     );
@@ -810,10 +931,10 @@ export function VinylPickerModal({
                       key={pl.id}
                       onClick={() => setSelectedPlaylistId(pl.id)}
                       title={pl.name}
-                      className={`flex w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition ${
+                      className={`flex w-full cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-xs font-medium transition ${
                         isSelected
-                          ? 'bg-rose-500/25 text-rose-100'
-                          : 'text-amber-100/70 hover:bg-white/10 hover:text-amber-50'
+                          ? 'border-amber-300/25 bg-amber-400/20 text-amber-100'
+                          : 'border-transparent text-amber-100/70 hover:bg-white/10 hover:text-amber-50'
                       }`}
                     >
                       {isFav ? (
@@ -872,7 +993,7 @@ export function VinylPickerModal({
                                   const first = selectedPlaylist.tracks[0];
                                   handleSelectTrack(first, selectedPlaylist.tracks);
                                 }}
-                                className="flex cursor-pointer items-center gap-1 rounded-xl bg-amber-500/30 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/45"
+                                className="flex cursor-pointer items-center gap-1 rounded-xl bg-amber-400 px-3 py-1.5 text-xs font-semibold text-[#1c1410] shadow transition hover:bg-amber-300"
                               >
                                 <Play className="h-3.5 w-3.5 fill-current" />
                                 Phát tất cả
@@ -1075,19 +1196,22 @@ export function VinylPickerModal({
                   </button>
                 </div>
 
-                <div className="relative mb-3">
+                <div className="relative mb-2.5">
                   <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-amber-100/45" />
                   <input
                     type="text"
                     value={spotifyQuery}
                     onChange={(e) => setSpotifyQuery(e.target.value)}
-                    placeholder="Tìm bài hát, nghệ sĩ trên Spotify..."
-                    className="h-9 w-full rounded-xl border border-amber-100/15 bg-black/35 pr-9 pl-9 text-xs text-amber-50 placeholder:text-[clamp(11px,3vw,12px)] placeholder:text-amber-100/40 focus:border-emerald-400/50 focus:outline-none"
+                    placeholder="Tìm bài hát, album, nghệ sĩ, playlist trên Spotify..."
+                    className="h-9 w-full rounded-xl border border-amber-100/15 bg-black/35 pr-9 pl-9 text-xs text-amber-50 placeholder:text-[clamp(10.5px,2.9vw,12px)] placeholder:text-amber-100/40 focus:border-amber-400/55 focus:outline-none"
                   />
                   {spotifyQuery && (
                     <button
                       type="button"
-                      onClick={() => setSpotifyQuery('')}
+                      onClick={() => {
+                        setSpotifyQuery('');
+                        setSpotifyDetailView(null);
+                      }}
                       title="Xóa từ khóa"
                       className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded-full p-1 text-amber-100/50 transition hover:bg-white/10 hover:text-amber-50"
                     >
@@ -1096,11 +1220,34 @@ export function VinylPickerModal({
                   )}
                 </div>
 
+                {/* Spotify Filter Chips (Tất cả | Bài hát | Album | Nghệ sĩ | Playlist) */}
+                {spotifyQuery.trim() && !spotifyDetailView && (
+                  <div className="mb-3 flex flex-nowrap items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:gap-1.5">
+                    {SPOTIFY_FILTERS.map((f) => {
+                      const active = spotifyFilter === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setSpotifyFilter(f.id)}
+                          className={`shrink-0 cursor-pointer rounded-full px-3 py-1 text-[11px] font-semibold whitespace-nowrap transition ${
+                            active
+                              ? 'bg-amber-400 text-[#1c1410] shadow'
+                              : 'border border-amber-200/15 bg-white/5 text-amber-100/80 hover:border-amber-300/35 hover:bg-amber-400/10 hover:text-amber-50'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {spotifyError && (
                   <p className="mb-2 text-xs text-rose-300">{spotifyError}</p>
                 )}
 
-                <div className="min-h-[180px] flex-1 space-y-2 overflow-y-auto pr-1">
+                <div className="min-h-[180px] flex-1 space-y-3 overflow-y-auto pr-1">
                   {!spotifyQuery.trim() ? (
                     spotifyRecentSearches.length > 0 ? (
                       <div className="rounded-2xl border border-amber-100/10 bg-black/25 p-3">
@@ -1153,11 +1300,16 @@ export function VinylPickerModal({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => removeSpotifyRecentSearch(track.id)}
-                                  title="Xóa khỏi tìm kiếm gần đây"
-                                  className="shrink-0 cursor-pointer rounded-full p-1.5 text-amber-100/40 transition hover:bg-white/10 hover:text-amber-50"
+                                  onClick={() =>
+                                    setActionMenuTrack({
+                                      track,
+                                      sourceTab: 'spotify_recent',
+                                    })
+                                  }
+                                  title="Tuỳ chọn"
+                                  className="shrink-0 cursor-pointer rounded-xl p-2 text-amber-100/60 transition hover:bg-white/10 hover:text-amber-50"
                                 >
-                                  <X className="h-3.5 w-3.5" />
+                                  <MoreHorizontal className="h-4 w-4" />
                                 </button>
                               </div>
                             );
@@ -1175,71 +1327,412 @@ export function VinylPickerModal({
                       </div>
                     ) : (
                       <div className="flex h-36 items-center justify-center text-center text-xs text-amber-100/45">
-                        Nhập tên bài hát hoặc nghệ sĩ để tìm trên Spotify.
+                        Nhập tên bài hát, album, nghệ sĩ hoặc playlist để tìm trên Spotify.
                       </div>
                     )
-                  ) : (
-                    spotifyResults.length === 0 &&
-                    !isSpotifySearching && (
-                      <div className="flex h-36 items-center justify-center text-center text-xs text-amber-100/45">
-                        Không tìm thấy bài hát phù hợp.
-                      </div>
-                    )
-                  )}
-
-                  {spotifyQuery.trim() &&
-                    spotifyResults.map((track) => {
-                    const isCurrent = mountedTrackId === track.id;
-                    return (
-                      <div
-                        key={track.id}
-                        className={`flex w-full items-center gap-2 rounded-2xl border p-2.5 transition ${
-                          isCurrent
-                            ? 'border-emerald-400/50 bg-emerald-500/15'
-                            : 'border-amber-100/10 bg-white/5 hover:border-emerald-300/35 hover:bg-emerald-500/10'
-                        }`}
-                      >
-                        <button
-                          onClick={() => handleSelectTrack(track, spotifyResults)}
-                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
-                        >
-                          {track.coverUrl ? (
+                  ) : spotifyDetailView ? (
+                    /* Detail View for clicked Album / Artist / Playlist */
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 rounded-2xl border border-amber-300/20 bg-amber-400/10 p-3">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setSpotifyDetailView(null)}
+                            title="Quay lại kết quả tìm kiếm"
+                            className="shrink-0 cursor-pointer rounded-xl bg-white/10 p-2 text-amber-100 transition hover:bg-white/20"
+                          >
+                            <ArrowLeft className="h-4 w-4" />
+                          </button>
+                          {spotifyDetailView.coverUrl ? (
                             <img
-                              src={track.coverUrl}
-                              alt={track.title}
-                              className="h-11 w-11 shrink-0 rounded-xl object-cover shadow"
+                              src={spotifyDetailView.coverUrl}
+                              alt={spotifyDetailView.title}
+                              className={`h-11 w-11 shrink-0 object-cover shadow ${
+                                spotifyDetailView.kind === 'artist'
+                                  ? 'rounded-full'
+                                  : 'rounded-xl'
+                              }`}
                             />
                           ) : (
-                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-black/40">
-                              <Disc3 className="h-5 w-5 text-amber-300" />
+                            <div
+                              className={`flex h-11 w-11 shrink-0 items-center justify-center bg-black/40 ${
+                                spotifyDetailView.kind === 'artist'
+                                  ? 'rounded-full'
+                                  : 'rounded-xl'
+                              }`}
+                            >
+                              {spotifyDetailView.kind === 'artist' ? (
+                                <User className="h-5 w-5 text-emerald-300" />
+                              ) : (
+                                <Disc3 className="h-5 w-5 text-emerald-300" />
+                              )}
                             </div>
                           )}
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-semibold text-amber-50">
-                              {track.title}
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-bold text-amber-50">
+                              {spotifyDetailView.title}
                             </p>
                             <p className="truncate text-[11px] text-amber-100/65">
-                              {track.artist}
-                              {track.durationMs
-                                ? ` • ${formatDuration(track.durationMs)}`
-                                : ''}
+                              {spotifyDetailView.subtitle}
                             </p>
                           </div>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setActionMenuTrack({ track, sourceTab: 'spotify' })
-                          }
-                          title="Tuỳ chọn"
-                          className="shrink-0 cursor-pointer rounded-xl p-2 text-amber-100/60 transition hover:bg-white/10 hover:text-amber-50"
-                        >
-                          <MoreHorizontal className="h-4 w-4" />
-                        </button>
+                        </div>
+                        {!spotifyDetailView.loading &&
+                          spotifyDetailView.tracks.length > 0 && (
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={spotifyDetailView.saved}
+                                onClick={() => {
+                                  const newId = importUserPlaylist(
+                                    spotifyDetailView.title,
+                                    spotifyDetailView.tracks
+                                  );
+                                  setSelectedPlaylistId(newId);
+                                  setSpotifyDetailView((prev) =>
+                                    prev ? { ...prev, saved: true } : null
+                                  );
+                                }}
+                                title="Lưu toàn bộ vào tab Playlist của bạn"
+                                className={`flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+                                  spotifyDetailView.saved
+                                    ? 'cursor-default bg-emerald-500/20 text-emerald-300'
+                                    : 'cursor-pointer border border-amber-200/25 bg-white/10 text-amber-50 hover:bg-white/20'
+                                }`}
+                              >
+                                {spotifyDetailView.saved ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5" />
+                                    Đã lưu
+                                  </>
+                                ) : (
+                                  <>
+                                    <Plus className="h-3.5 w-3.5" />
+                                    Lưu Playlist
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSelectTrack(
+                                    spotifyDetailView.tracks[0],
+                                    spotifyDetailView.tracks
+                                  )
+                                }
+                                className="flex shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-amber-400 px-3 py-1.5 text-xs font-semibold text-[#1c1410] shadow transition hover:bg-amber-300"
+                              >
+                                <Play className="h-3.5 w-3.5 fill-current" />
+                                Phát tất cả
+                              </button>
+                            </div>
+                          )}
                       </div>
-                    );
-                  })}
+
+                      {spotifyDetailView.loading ? (
+                        <div className="flex h-32 items-center justify-center text-xs text-amber-100/55">
+                          Đang tải danh sách bài hát...
+                        </div>
+                      ) : spotifyDetailView.tracks.length === 0 ? (
+                        <div className="flex h-32 items-center justify-center text-xs text-amber-100/45">
+                          Không có bài hát khả dụng trong mục này.
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {spotifyDetailView.tracks.map((track, idx) => {
+                            const isCurrent = mountedTrackId === track.id;
+                            return (
+                              <div
+                                key={`${track.id}-${idx}`}
+                                className={`flex w-full items-center gap-2 rounded-2xl border p-2.5 transition ${
+                                  isCurrent
+                                    ? 'border-emerald-400/50 bg-emerald-500/15'
+                                    : 'border-amber-100/10 bg-white/5 hover:border-emerald-300/35 hover:bg-emerald-500/10'
+                                }`}
+                              >
+                                <button
+                                  onClick={() =>
+                                    handleSelectTrack(
+                                      track,
+                                      spotifyDetailView.tracks
+                                    )
+                                  }
+                                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
+                                >
+                                  <span className="w-5 shrink-0 text-center text-[11px] font-medium text-amber-100/45">
+                                    {idx + 1}
+                                  </span>
+                                  {track.coverUrl ? (
+                                    <img
+                                      src={track.coverUrl}
+                                      alt={track.title}
+                                      className="h-10 w-10 shrink-0 rounded-lg object-cover shadow"
+                                    />
+                                  ) : (
+                                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-black/40">
+                                      <Disc3 className="h-4 w-4 text-amber-300" />
+                                    </div>
+                                  )}
+                                  <div className="min-w-0 flex-1">
+                                    <p className="truncate text-xs font-semibold text-amber-50">
+                                      {track.title}
+                                    </p>
+                                    <p className="truncate text-[11px] text-amber-100/65">
+                                      {track.artist}
+                                      {track.durationMs
+                                        ? ` • ${formatDuration(track.durationMs)}`
+                                        : ''}
+                                    </p>
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setActionMenuTrack({
+                                      track,
+                                      sourceTab: 'spotify',
+                                    })
+                                  }
+                                  title="Tuỳ chọn"
+                                  className="shrink-0 cursor-pointer rounded-xl p-2 text-amber-100/60 transition hover:bg-white/10 hover:text-amber-50"
+                                >
+                                  <MoreHorizontal className="h-4 w-4" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    (() => {
+                      const { tracks, albums, artists, playlists } =
+                        spotifySearchResult;
+                      const totalCount =
+                        tracks.length +
+                        albums.length +
+                        artists.length +
+                        playlists.length;
+
+                      if (totalCount === 0 && !isSpotifySearching) {
+                        return (
+                          <div className="flex h-36 items-center justify-center text-center text-xs text-amber-100/45">
+                            Không tìm thấy kết quả phù hợp trên Spotify.
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="space-y-4">
+                          {/* Tracks Section */}
+                          {tracks.length > 0 && (
+                            <div className="space-y-2">
+                              {spotifyFilter === 'all' && (
+                                <p className="px-1 text-xs font-bold text-amber-50">
+                                  Bài hát
+                                </p>
+                              )}
+                              {tracks.map((track) => {
+                                const isCurrent = mountedTrackId === track.id;
+                                return (
+                                  <div
+                                    key={track.id}
+                                    className={`flex w-full items-center gap-2 rounded-2xl border p-2.5 transition ${
+                                      isCurrent
+                                        ? 'border-emerald-400/50 bg-emerald-500/15'
+                                        : 'border-amber-100/10 bg-white/5 hover:border-emerald-300/35 hover:bg-emerald-500/10'
+                                    }`}
+                                  >
+                                    <button
+                                      onClick={() =>
+                                        handleSelectTrack(track, tracks)
+                                      }
+                                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
+                                    >
+                                      {track.coverUrl ? (
+                                        <img
+                                          src={track.coverUrl}
+                                          alt={track.title}
+                                          className="h-11 w-11 shrink-0 rounded-xl object-cover shadow"
+                                        />
+                                      ) : (
+                                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-black/40">
+                                          <Disc3 className="h-5 w-5 text-amber-300" />
+                                        </div>
+                                      )}
+                                      <div className="min-w-0 flex-1">
+                                        <p className="truncate text-xs font-semibold text-amber-50">
+                                          {track.title}
+                                        </p>
+                                        <p className="truncate text-[11px] text-amber-100/65">
+                                          {track.artist}
+                                          {track.durationMs
+                                            ? ` • ${formatDuration(track.durationMs)}`
+                                            : ''}
+                                        </p>
+                                      </div>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setActionMenuTrack({
+                                          track,
+                                          sourceTab: 'spotify',
+                                        })
+                                      }
+                                      title="Tuỳ chọn"
+                                      className="shrink-0 cursor-pointer rounded-xl p-2 text-amber-100/60 transition hover:bg-white/10 hover:text-amber-50"
+                                    >
+                                      <MoreHorizontal className="h-4 w-4" />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* Artists Section */}
+                          {artists.length > 0 && (
+                            <div className="space-y-2">
+                              {spotifyFilter === 'all' && (
+                                <p className="px-1 text-xs font-bold text-amber-50">
+                                  Nghệ sĩ
+                                </p>
+                              )}
+                              {artists.map((artist) => (
+                                <button
+                                  key={artist.id}
+                                  type="button"
+                                  onClick={() =>
+                                    void handleOpenSpotifyArtist(artist)
+                                  }
+                                  className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-amber-100/10 bg-white/5 p-2.5 text-left transition hover:border-emerald-300/35 hover:bg-emerald-500/10"
+                                >
+                                  <div className="flex min-w-0 items-center gap-3">
+                                    {artist.coverUrl ? (
+                                      <img
+                                        src={artist.coverUrl}
+                                        alt={artist.name}
+                                        className="h-11 w-11 shrink-0 rounded-full object-cover shadow"
+                                      />
+                                    ) : (
+                                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-black/40">
+                                        <User className="h-5 w-5 text-emerald-300" />
+                                      </div>
+                                    )}
+                                    <div className="min-w-0">
+                                      <p className="truncate text-xs font-semibold text-amber-50">
+                                        {artist.name}
+                                      </p>
+                                      <p className="truncate text-[11px] text-amber-100/60">
+                                        Nghệ sĩ
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <ChevronRight className="h-4 w-4 shrink-0 text-amber-100/45" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Albums Section */}
+                          {albums.length > 0 && (
+                            <div className="space-y-2">
+                              {spotifyFilter === 'all' && (
+                                <p className="px-1 text-xs font-bold text-amber-50">
+                                  Album
+                                </p>
+                              )}
+                              {albums.map((album) => (
+                                <button
+                                  key={album.id}
+                                  type="button"
+                                  onClick={() =>
+                                    void handleOpenSpotifyAlbum(album)
+                                  }
+                                  className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-amber-100/10 bg-white/5 p-2.5 text-left transition hover:border-emerald-300/35 hover:bg-emerald-500/10"
+                                >
+                                  <div className="flex min-w-0 items-center gap-3">
+                                    {album.coverUrl ? (
+                                      <img
+                                        src={album.coverUrl}
+                                        alt={album.name}
+                                        className="h-11 w-11 shrink-0 rounded-xl object-cover shadow"
+                                      />
+                                    ) : (
+                                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-black/40">
+                                        <Disc3 className="h-5 w-5 text-emerald-300" />
+                                      </div>
+                                    )}
+                                    <div className="min-w-0">
+                                      <p className="truncate text-xs font-semibold text-amber-50">
+                                        {album.name}
+                                      </p>
+                                      <p className="truncate text-[11px] text-amber-100/60">
+                                        Album • {album.artist}
+                                        {album.releaseYear
+                                          ? ` • ${album.releaseYear}`
+                                          : ''}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <ChevronRight className="h-4 w-4 shrink-0 text-amber-100/45" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Playlists Section */}
+                          {playlists.length > 0 && (
+                            <div className="space-y-2">
+                              {spotifyFilter === 'all' && (
+                                <p className="px-1 text-xs font-bold text-amber-50">
+                                  Playlist
+                                </p>
+                              )}
+                              {playlists.map((pl) => (
+                                <button
+                                  key={pl.id}
+                                  type="button"
+                                  onClick={() =>
+                                    void handleOpenSpotifyPlaylist(pl)
+                                  }
+                                  className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-amber-100/10 bg-white/5 p-2.5 text-left transition hover:border-emerald-300/35 hover:bg-emerald-500/10"
+                                >
+                                  <div className="flex min-w-0 items-center gap-3">
+                                    {pl.coverUrl ? (
+                                      <img
+                                        src={pl.coverUrl}
+                                        alt={pl.name}
+                                        className="h-11 w-11 shrink-0 rounded-xl object-cover shadow"
+                                      />
+                                    ) : (
+                                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-black/40">
+                                        <ListMusic className="h-5 w-5 text-emerald-300" />
+                                      </div>
+                                    )}
+                                    <div className="min-w-0">
+                                      <p className="truncate text-xs font-semibold text-amber-50">
+                                        {pl.name}
+                                      </p>
+                                      <p className="truncate text-[11px] text-amber-100/60">
+                                        Playlist • {pl.owner}
+                                        {pl.totalTracks
+                                          ? ` • ${pl.totalTracks} bài`
+                                          : ''}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <ChevronRight className="h-4 w-4 shrink-0 text-amber-100/45" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()
+                  )}
                 </div>
               </>
             )}
@@ -1287,8 +1780,8 @@ export function VinylPickerModal({
                       key={track.id}
                       className={`flex w-full items-center gap-2 rounded-2xl border p-2.5 transition ${
                         isCurrent
-                          ? 'border-sky-400/50 bg-sky-500/15'
-                          : 'border-amber-100/10 bg-white/5 hover:border-sky-300/35 hover:bg-sky-500/10'
+                          ? 'border-amber-400/50 bg-amber-400/15'
+                          : 'border-amber-100/10 bg-white/5 hover:border-amber-300/35 hover:bg-amber-400/10'
                       }`}
                     >
                       <button
@@ -1464,6 +1957,25 @@ export function VinylPickerModal({
                           <span>Xoá khỏi lịch sử</span>
                         </button>
                       )}
+
+                      {(actionMenuTrack.sourceTab === 'youtube_recent' ||
+                        actionMenuTrack.sourceTab === 'spotify_recent') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (actionMenuTrack.sourceTab === 'youtube_recent') {
+                              removeYoutubeRecentSearch(actionMenuTrack.track.id);
+                            } else {
+                              removeSpotifyRecentSearch(actionMenuTrack.track.id);
+                            }
+                            setActionMenuTrack(null);
+                          }}
+                          className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-rose-300 transition hover:bg-rose-500/15"
+                        >
+                          <Trash2 className="h-4 w-4 shrink-0" />
+                          <span>Xoá khỏi tìm kiếm gần đây</span>
+                        </button>
+                      )}
                     </>
                   );
                 })()}
@@ -1513,7 +2025,7 @@ export function VinylPickerModal({
                 />
                 <button
                   onClick={handleQuickCreateAndAdd}
-                  className="h-9 shrink-0 cursor-pointer whitespace-nowrap rounded-xl bg-rose-500 px-3.5 text-xs font-semibold text-white transition hover:bg-rose-400"
+                  className="h-9 shrink-0 cursor-pointer whitespace-nowrap rounded-xl bg-amber-400 px-3.5 text-xs font-semibold text-[#1c1410] shadow transition hover:bg-amber-300"
                 >
                   Thêm
                 </button>

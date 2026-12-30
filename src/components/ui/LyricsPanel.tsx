@@ -94,7 +94,7 @@ export function LyricsPanel({
   return (
     <aside
       aria-label="Lời bài hát"
-      className="pointer-events-auto fixed inset-x-3 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-10 flex h-[126px] flex-col rounded-2xl border border-amber-200/12 bg-[#16100d]/55 px-3.5 py-2 backdrop-blur-md sm:inset-x-auto sm:top-24 sm:bottom-28 sm:left-6 sm:h-auto sm:w-80 sm:rounded-3xl sm:px-4 sm:py-2.5 lg:w-[340px]"
+      className="pointer-events-auto fixed inset-x-3 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-10 flex h-[126px] flex-col rounded-2xl border border-white/20 bg-gradient-to-b from-white/[0.12] to-white/[0.04] px-3.5 py-2 shadow-[inset_0_1px_1px_rgba(255,255,255,0.3),inset_0_-1px_1px_rgba(255,255,255,0.06),0_14px_38px_rgba(0,0,0,0.4)] backdrop-blur-xl backdrop-saturate-150 sm:inset-x-auto sm:top-24 sm:bottom-28 sm:left-6 sm:h-auto sm:w-80 sm:rounded-3xl sm:px-4 sm:py-2.5 lg:w-[340px]"
     >
       {/* Header */}
       <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-amber-200/10 pb-1.5">

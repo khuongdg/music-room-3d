@@ -46,6 +46,38 @@ interface SpotifySearchTrackItem {
   };
 }
 
+export interface SpotifyAlbumItem {
+  id: string;
+  name: string;
+  artist: string;
+  coverUrl?: string;
+  releaseYear?: string;
+  totalTracks?: number;
+}
+
+export interface SpotifyArtistItem {
+  id: string;
+  name: string;
+  coverUrl?: string;
+}
+
+export interface SpotifyPlaylistItem {
+  id: string;
+  name: string;
+  owner: string;
+  coverUrl?: string;
+  totalTracks?: number;
+}
+
+export type SpotifySearchFilter = 'all' | 'track' | 'album' | 'artist' | 'playlist';
+
+export interface SpotifySearchAllResult {
+  tracks: VinylTrack[];
+  albums: SpotifyAlbumItem[];
+  artists: SpotifyArtistItem[];
+  playlists: SpotifyPlaylistItem[];
+}
+
 const VINYL_PALETTE = [
   { albumColor: '#b55239', labelColor: '#f4a261', accentColor: '#e9c46a' },
   { albumColor: '#3d5a80', labelColor: '#ee6c4d', accentColor: '#98c1d9' },
@@ -297,59 +329,224 @@ class SpotifyPlaybackService {
     this.setStatus('disconnected', reason ?? 'Phiên đăng nhập Spotify đã hết hạn.');
   }
 
-  public async searchTracks(query: string): Promise<VinylTrack[]> {
-    const trimmed = query.trim();
-    if (!trimmed) return [];
+  private mapSpotifyTrack(
+    item: {
+      id: string;
+      uri: string;
+      name: string;
+      duration_ms?: number;
+      artists?: { name: string }[];
+      album?: { images?: { url: string }[] };
+    },
+    idx: number,
+    fallbackCover?: string
+  ): VinylTrack {
+    const palette = VINYL_PALETTE[idx % VINYL_PALETTE.length];
+    const cover =
+      item.album?.images?.[0]?.url ??
+      item.album?.images?.[1]?.url ??
+      fallbackCover;
+    return {
+      id: `spotify:${item.id}`,
+      slotMeshName: 'Spotify_Dynamic',
+      title: item.name,
+      artist: (item.artists ?? []).map((a) => a.name).join(', ') || 'Spotify',
+      albumColor: palette.albumColor,
+      labelColor: palette.labelColor,
+      accentColor: palette.accentColor,
+      coverUrl: cover,
+      spotifyUri: item.uri,
+      durationMs: item.duration_ms,
+      source: 'spotify',
+      bpm: 80,
+      synthChords: [[220, 261.63, 329.63, 392]],
+    };
+  }
 
-    const token = await getValidSpotifyToken();
+  private async fetchSpotifyApi(url: string): Promise<Response> {
+    let token = await getValidSpotifyToken();
     if (!token) {
       throw new Error('Bạn chưa đăng nhập Spotify.');
     }
-
-    const params = new URLSearchParams({
-      q: trimmed,
-      type: 'track',
-      limit: '10',
-    });
-
-    const res = await fetch(`https://api.spotify.com/v1/search?${params.toString()}`, {
+    let res = await fetch(url, {
       headers: { Authorization: `Bearer ${token}` },
     });
-
+    if (res.status === 401) {
+      const refreshed = await refreshSpotifyToken();
+      if (refreshed) {
+        token = refreshed;
+        res = await fetch(url, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      }
+    }
     if (res.status === 401) {
       logoutSpotify();
       this.setStatus('disconnected', 'Phiên đăng nhập Spotify đã hết hạn.');
       throw new Error('Phiên Spotify hết hạn, vui lòng đăng nhập lại.');
     }
+    return res;
+  }
+
+  public async searchAll(
+    query: string,
+    filter: SpotifySearchFilter = 'all'
+  ): Promise<SpotifySearchAllResult> {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      return { tracks: [], albums: [], artists: [], playlists: [] };
+    }
+
+    const typeParam =
+      filter === 'all' ? 'track,album,artist,playlist' : filter;
+    const limitParam = filter === 'all' ? '6' : '10';
+
+    const params = new URLSearchParams({
+      q: trimmed,
+      type: typeParam,
+      limit: limitParam,
+    });
+
+    const res = await this.fetchSpotifyApi(
+      `https://api.spotify.com/v1/search?${params.toString()}`
+    );
 
     if (!res.ok) {
       throw new Error(`Lỗi tìm kiếm Spotify (${res.status})`);
     }
 
     const data = (await res.json()) as {
-      tracks?: { items: SpotifySearchTrackItem[] };
+      tracks?: { items?: (SpotifySearchTrackItem | null)[] };
+      albums?: {
+        items?: (
+          | {
+              id: string;
+              name: string;
+              artists?: { name: string }[];
+              images?: { url: string }[];
+              release_date?: string;
+              total_tracks?: number;
+            }
+          | null
+        )[];
+      };
+      artists?: {
+        items?: (
+          | {
+              id: string;
+              name: string;
+              images?: { url: string }[];
+            }
+          | null
+        )[];
+      };
+      playlists?: {
+        items?: (
+          | {
+              id: string;
+              name: string;
+              owner?: { display_name?: string };
+              images?: { url: string }[];
+              tracks?: { total?: number };
+            }
+          | null
+        )[];
+      };
     };
 
-    const items = data.tracks?.items ?? [];
-    return items.map((item, idx) => {
-      const palette = VINYL_PALETTE[idx % VINYL_PALETTE.length];
-      const cover = item.album.images[0]?.url ?? item.album.images[1]?.url;
-      return {
-        id: `spotify:${item.id}`,
-        slotMeshName: 'Spotify_Dynamic',
-        title: item.name,
-        artist: item.artists.map((a) => a.name).join(', '),
-        albumColor: palette.albumColor,
-        labelColor: palette.labelColor,
-        accentColor: palette.accentColor,
-        coverUrl: cover,
-        spotifyUri: item.uri,
-        durationMs: item.duration_ms,
-        source: 'spotify',
-        bpm: 80,
-        synthChords: [[220, 261.63, 329.63, 392]],
-      };
-    });
+    const tracks = (data.tracks?.items ?? [])
+      .filter((i): i is SpotifySearchTrackItem => Boolean(i && i.id && i.uri))
+      .map((item, idx) => this.mapSpotifyTrack(item, idx));
+
+    const albums: SpotifyAlbumItem[] = (data.albums?.items ?? [])
+      .filter((i): i is NonNullable<typeof i> => Boolean(i && i.id))
+      .map((a) => ({
+        id: a.id,
+        name: a.name,
+        artist: (a.artists ?? []).map((ar) => ar.name).join(', ') || 'Spotify',
+        coverUrl: a.images?.[0]?.url ?? a.images?.[1]?.url,
+        releaseYear: a.release_date?.slice(0, 4),
+        totalTracks: a.total_tracks,
+      }));
+
+    const artists: SpotifyArtistItem[] = (data.artists?.items ?? [])
+      .filter((i): i is NonNullable<typeof i> => Boolean(i && i.id))
+      .map((ar) => ({
+        id: ar.id,
+        name: ar.name,
+        coverUrl: ar.images?.[0]?.url ?? ar.images?.[1]?.url,
+      }));
+
+    const playlists: SpotifyPlaylistItem[] = (data.playlists?.items ?? [])
+      .filter((i): i is NonNullable<typeof i> => Boolean(i && i.id))
+      .map((pl) => ({
+        id: pl.id,
+        name: pl.name,
+        owner: pl.owner?.display_name ?? 'Spotify',
+        coverUrl: pl.images?.[0]?.url ?? pl.images?.[1]?.url,
+        totalTracks: pl.tracks?.total,
+      }));
+
+    return { tracks, albums, artists, playlists };
+  }
+
+  public async getAlbumTracks(album: SpotifyAlbumItem): Promise<VinylTrack[]> {
+    const res = await this.fetchSpotifyApi(
+      `https://api.spotify.com/v1/albums/${encodeURIComponent(album.id)}/tracks?limit=50`
+    );
+    if (!res.ok) {
+      throw new Error(`Không thể tải danh sách bài trong album (${res.status})`);
+    }
+    const data = (await res.json()) as {
+      items?: {
+        id: string;
+        uri: string;
+        name: string;
+        duration_ms?: number;
+        artists?: { name: string }[];
+      }[];
+    };
+    return (data.items ?? [])
+      .filter((i) => Boolean(i?.id && i?.uri))
+      .map((item, idx) => this.mapSpotifyTrack(item, idx, album.coverUrl));
+  }
+
+  public async getArtistTopTracks(artistId: string): Promise<VinylTrack[]> {
+    const res = await this.fetchSpotifyApi(
+      `https://api.spotify.com/v1/artists/${encodeURIComponent(artistId)}/top-tracks`
+    );
+    if (!res.ok) {
+      throw new Error(`Không thể tải bài hát của nghệ sĩ (${res.status})`);
+    }
+    const data = (await res.json()) as {
+      tracks?: SpotifySearchTrackItem[];
+    };
+    return (data.tracks ?? [])
+      .filter((i) => Boolean(i?.id && i?.uri))
+      .map((item, idx) => this.mapSpotifyTrack(item, idx));
+  }
+
+  public async getPlaylistTracks(playlistId: string): Promise<VinylTrack[]> {
+    const res = await this.fetchSpotifyApi(
+      `https://api.spotify.com/v1/playlists/${encodeURIComponent(playlistId)}/tracks?limit=50`
+    );
+    if (!res.ok) {
+      throw new Error(`Không thể tải danh sách bài trong playlist (${res.status})`);
+    }
+    const data = (await res.json()) as {
+      items?: { track?: SpotifySearchTrackItem | null }[];
+    };
+    return (data.items ?? [])
+      .map((entry) => entry.track)
+      .filter((t): t is SpotifySearchTrackItem =>
+        Boolean(t && t.id && t.uri && t.uri.startsWith('spotify:track:'))
+      )
+      .map((item, idx) => this.mapSpotifyTrack(item, idx));
+  }
+
+  public async searchTracks(query: string): Promise<VinylTrack[]> {
+    const result = await this.searchAll(query, 'track');
+    return result.tracks;
   }
 
   public activate() {

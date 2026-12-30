@@ -276,8 +276,8 @@ export function HUD() {
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-6">
       {/* Top Bar */}
       <div className="flex items-start justify-between gap-2.5">
-        {/* Title */}
-        <div className="pointer-events-auto rounded-2xl border border-amber-200/15 bg-[#201814]/80 px-3 py-2 backdrop-blur-md sm:px-4 sm:py-2.5">
+        {/* Title (Liquid Glass) */}
+        <div className="pointer-events-auto rounded-full border border-white/20 bg-gradient-to-b from-white/[0.14] to-white/[0.04] px-3.5 py-2 shadow-[inset_0_1px_1px_rgba(255,255,255,0.35),inset_0_-1px_1px_rgba(255,255,255,0.08),0_10px_30px_rgba(0,0,0,0.38)] backdrop-blur-xl backdrop-saturate-150 sm:px-4 sm:py-2.5">
           <div className="flex items-center gap-2 sm:gap-2.5">
             <Disc3
               className={`h-4 w-4 text-amber-400 sm:h-5 sm:w-5 ${turntablePhase === 'playing' ? 'animate-spin' : ''
@@ -295,7 +295,7 @@ export function HUD() {
           <button
             onClick={() => setMobileMenuOpen((v) => !v)}
             title="Menu góc nhìn & đèn"
-            className="flex cursor-pointer items-center justify-center rounded-2xl border border-amber-200/15 bg-[#201814]/85 p-2.5 text-amber-200 backdrop-blur-md transition hover:bg-[#2a1f19] sm:hidden"
+            className="flex cursor-pointer items-center justify-center rounded-2xl border border-white/20 bg-gradient-to-b from-white/[0.14] to-white/[0.04] p-2.5 text-amber-200 shadow-[inset_0_1px_1px_rgba(255,255,255,0.35),0_10px_28px_rgba(0,0,0,0.38)] backdrop-blur-xl backdrop-saturate-150 transition hover:from-white/[0.2] sm:hidden"
           >
             {mobileMenuOpen ? (
               <X className="h-4 w-4" />
@@ -306,7 +306,7 @@ export function HUD() {
 
           <div
             className={`${mobileMenuOpen ? 'flex' : 'hidden'
-              } flex-col items-stretch gap-1.5 rounded-2xl border border-amber-200/15 bg-[#201814]/85 p-2 backdrop-blur-md sm:flex`}
+              } flex-col items-stretch gap-1.5 rounded-2xl border border-white/20 bg-gradient-to-b from-white/[0.13] to-white/[0.04] p-2 shadow-[inset_0_1px_1px_rgba(255,255,255,0.32),inset_0_-1px_1px_rgba(255,255,255,0.08),0_14px_38px_rgba(0,0,0,0.45)] backdrop-blur-xl backdrop-saturate-150 sm:flex`}
           >
             <button
               onClick={() => {
@@ -314,7 +314,7 @@ export function HUD() {
                 setMobileMenuOpen(false);
               }}
               title="Chụp ảnh màn hình phòng 3D"
-              className="flex cursor-pointer items-center justify-center rounded-xl py-1.5 text-amber-300/85 transition hover:bg-amber-400/20 hover:text-amber-200 active:scale-95"
+              className="flex cursor-pointer items-center justify-center rounded-xl py-1.5 text-white/80 transition hover:bg-white/15 hover:text-white active:scale-95"
             >
               <Camera className="h-4 w-4" />
             </button>
@@ -325,22 +325,22 @@ export function HUD() {
                   setCameraPreset(btn.id);
                   setMobileMenuOpen(false);
                 }}
-                className={`cursor-pointer rounded-xl px-3 py-1.5 text-center text-xs font-medium transition ${cameraPreset === btn.id
-                  ? 'bg-amber-500/30 text-amber-100'
-                  : 'text-amber-100/70 hover:bg-amber-100/10 hover:text-amber-50'
+                className={`cursor-pointer rounded-xl border px-3 py-1.5 text-center text-xs font-medium transition ${cameraPreset === btn.id
+                  ? 'border-white/25 bg-white/18 text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.35),0_4px_12px_rgba(0,0,0,0.22)]'
+                  : 'border-transparent text-white/65 hover:bg-white/10 hover:text-white'
                   }`}
               >
                 {btn.label}
               </button>
             ))}
-            <div className="my-0.5 h-px w-full bg-amber-100/15" />
+            <div className="my-0.5 h-px w-full bg-white/12" />
             <div className="flex items-center justify-center gap-1.5">
               <button
                 onClick={toggleLamp}
                 title="Bật/tắt đèn cây đứng"
-                className={`cursor-pointer rounded-xl p-1.5 transition ${lampOn
-                  ? 'bg-amber-400/25 text-amber-300'
-                  : 'text-amber-100/50 hover:bg-amber-100/10'
+                className={`cursor-pointer rounded-xl border p-1.5 transition ${lampOn
+                  ? 'border-white/25 bg-white/16 text-amber-300 shadow-[inset_0_1px_1px_rgba(255,255,255,0.3)]'
+                  : 'border-transparent text-white/40 hover:bg-white/10 hover:text-white/75'
                   }`}
               >
                 <Lamp className="h-4 w-4" />
@@ -348,9 +348,9 @@ export function HUD() {
               <button
                 onClick={toggleStringLights}
                 title="Bật/tắt dây đèn LED"
-                className={`cursor-pointer rounded-xl p-1.5 transition ${stringLightsOn
-                  ? 'bg-amber-400/25 text-amber-300'
-                  : 'text-amber-100/50 hover:bg-amber-100/10'
+                className={`cursor-pointer rounded-xl border p-1.5 transition ${stringLightsOn
+                  ? 'border-white/25 bg-white/16 text-amber-300 shadow-[inset_0_1px_1px_rgba(255,255,255,0.3)]'
+                  : 'border-transparent text-white/40 hover:bg-white/10 hover:text-white/75'
                   }`}
               >
                 <Sun className="h-4 w-4" />
@@ -358,15 +358,15 @@ export function HUD() {
               <button
                 onClick={toggleWallLight}
                 title="Bật/tắt đèn gắn tường"
-                className={`cursor-pointer rounded-xl p-1.5 transition ${wallLightOn
-                  ? 'bg-amber-400/25 text-amber-300'
-                  : 'text-amber-100/50 hover:bg-amber-100/10'
+                className={`cursor-pointer rounded-xl border p-1.5 transition ${wallLightOn
+                  ? 'border-white/25 bg-white/16 text-amber-300 shadow-[inset_0_1px_1px_rgba(255,255,255,0.3)]'
+                  : 'border-transparent text-white/40 hover:bg-white/10 hover:text-white/75'
                   }`}
               >
                 <Lightbulb className="h-4 w-4" />
               </button>
             </div>
-            <div className="my-0.5 h-px w-full bg-amber-100/15" />
+            <div className="my-0.5 h-px w-full bg-white/12" />
             {cloudUser ? (
               <div className="flex items-center justify-between gap-1.5 rounded-xl bg-white/5 px-2 py-1.5">
                 <div

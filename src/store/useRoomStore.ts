@@ -318,6 +318,7 @@ interface RoomState {
   selectTrackForTurntable: (trackId: string) => void;
   selectCustomTrackForTurntable: (track: VinylTrack, queue?: VinylTrack[]) => void;
   createUserPlaylist: (name: string) => string;
+  importUserPlaylist: (name: string, tracks: VinylTrack[]) => string;
   renameUserPlaylist: (playlistId: string, newName: string) => void;
   deleteUserPlaylist: (playlistId: string) => void;
   toggleFavoriteTrack: (track: VinylTrack) => void;
@@ -599,6 +600,38 @@ export const useRoomStore = create<RoomState>((set, get) => ({
       saveUserPlaylists(next);
       scheduleCloudSync(s.cloudUser?.uid, get);
       return { userPlaylists: next };
+    });
+    return id;
+  },
+
+  importUserPlaylist: (name, tracks) => {
+    const cleaned = name.trim();
+    const id = `pl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const seen = new Set<string>();
+    const uniqueTracks = tracks.filter((t) => {
+      if (seen.has(t.id)) return false;
+      seen.add(t.id);
+      return true;
+    });
+    const newPlaylist: UserPlaylist = {
+      id,
+      name: cleaned || 'Playlist mới',
+      tracks: uniqueTracks,
+      createdAt: Date.now(),
+    };
+    set((s) => {
+      const mergedCustom = { ...s.customTracks };
+      uniqueTracks.forEach((t) => {
+        mergedCustom[t.id] = t;
+      });
+      const next = [...s.userPlaylists, newPlaylist];
+      saveUserPlaylists(next);
+      scheduleCloudSync(s.cloudUser?.uid, get);
+      return {
+        userPlaylists: next,
+        customTracks: mergedCustom,
+        statusMessage: `Đã lưu "${newPlaylist.name}" (${uniqueTracks.length} bài) vào tab Playlist!`,
+      };
     });
     return id;
   },

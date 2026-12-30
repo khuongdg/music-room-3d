@@ -241,8 +241,8 @@ export function NowPlayingBar({
   const isMobileCompact = !embedded;
 
   const containerClass = embedded
-    ? 'relative flex w-full shrink-0 flex-col gap-2.5 border-t border-amber-200/15 bg-[#1a130f]/95 px-4 py-3 sm:flex-row sm:items-center sm:gap-5 sm:px-6'
-    : 'pointer-events-auto relative flex w-full max-w-full flex-col gap-2 rounded-2xl border border-amber-200/15 bg-[#201814]/88 px-3 pt-2.5 pb-3 backdrop-blur-md sm:w-auto sm:min-w-[660px] sm:flex-row sm:items-center sm:gap-5 sm:px-5 sm:py-3';
+    ? 'relative flex w-full shrink-0 flex-col gap-2.5 border-t border-white/15 bg-black/35 px-4 py-3 backdrop-blur-md sm:flex-row sm:items-center sm:gap-5 sm:px-6'
+    : 'pointer-events-auto relative flex w-full max-w-full flex-col gap-2 rounded-3xl border border-white/20 bg-gradient-to-b from-white/[0.14] to-white/[0.04] px-3.5 pt-2.5 pb-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.35),inset_0_-1px_1px_rgba(255,255,255,0.08),0_14px_38px_rgba(0,0,0,0.45)] backdrop-blur-xl backdrop-saturate-150 sm:w-auto sm:min-w-[660px] sm:flex-row sm:items-center sm:gap-5 sm:px-5 sm:py-3';
 
   return (
     <div
@@ -575,10 +575,10 @@ export function NowPlayingBar({
                 <button
                   onClick={onToggleLyrics}
                   title={lyricsOpen ? 'Ẩn lời bài hát' : 'Hiện lời bài hát'}
-                  className={`cursor-pointer rounded-xl p-2 transition ${
+                  className={`cursor-pointer rounded-xl border p-2 transition ${
                     lyricsOpen
-                      ? 'bg-amber-500/25 text-amber-200'
-                      : 'text-amber-100/75 hover:bg-white/15 hover:text-amber-50 sm:bg-white/10'
+                      ? 'border-white/25 bg-white/18 text-amber-300 shadow-[inset_0_1px_1px_rgba(255,255,255,0.3)]'
+                      : 'border-transparent text-white/65 hover:bg-white/12 hover:text-white sm:bg-white/8'
                   }`}
                 >
                   <Mic2 className="h-4 w-4" />
@@ -588,10 +588,10 @@ export function NowPlayingBar({
                 <button
                   onClick={() => setVolumeOpen((v) => !v)}
                   title={volumeOpen ? 'Ẩn thanh âm lượng' : 'Chỉnh âm lượng'}
-                  className={`cursor-pointer rounded-xl p-2 transition ${
+                  className={`cursor-pointer rounded-xl border p-2 transition ${
                     volumeOpen
-                      ? 'bg-amber-500/20 text-amber-200'
-                      : 'text-amber-200/80 hover:bg-white/10 hover:text-amber-100'
+                      ? 'border-white/25 bg-white/18 text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.3)]'
+                      : 'border-transparent text-white/75 hover:bg-white/12 hover:text-white'
                   }`}
                 >
                   {isMuted || volume === 0 ? (
